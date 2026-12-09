@@ -45,6 +45,15 @@ const traceInline = (item: Parameters<typeof traceLines>[0]): string => {
   return lines.length ? ` | ${lines.join(' | ')}` : '';
 };
 
+/** Rastreabilidade de um item numa linha só ("Validação: validado | Evidência: ... | Origem: IA"); vazio sem dados. */
+const traceText = (item: Parameters<typeof traceLines>[0]): string => traceLines(item).join(' | ');
+
+/** Linha de rastreabilidade de um item no PRD/SPEC, ou nada quando o item não tem metadados (E8.8). */
+const traceLine = (item: Parameters<typeof traceLines>[0], label: string): string => {
+  const text = traceText(item);
+  return text ? `${label}${text}\n` : '';
+};
+
 /** Sintetiza o Mapa Mental das reuniões e a Memória Viva do Projeto (Notas do PO) para enriquecer PRD.md e SPEC.md. */
 function buildMindMapAndMemorySection(project: DiscoveryProject, lang: 'pt' | 'en'): string {
   const sessionsWithMap = project.sessions.filter(s => s.mindMapNodes && s.mindMapNodes.some(n => n.type !== 'root'));
@@ -447,6 +456,7 @@ export const exportService = {
       md += `#### Épico ${eIdx + 1}: ${epic.title}\n`;
       md += `*Objetivo:* ${epic.objective}\n\n`;
       md += `*Valor de Negócio:* ${epic.businessValue}\n\n`;
+      md += traceLine(epic, '*Rastreabilidade:* ');
 
       epic.features.forEach(feat => {
         md += `##### Feature: ${feat.title}\n`;
@@ -456,6 +466,7 @@ export const exportService = {
         if (feat.riceScore) {
           md += `- **RICE Score:** Reach: ${feat.riceScore.reach} | Impact: ${feat.riceScore.impact} | Confidence: ${feat.riceScore.confidence}% | Effort: ${feat.riceScore.effort} ➔ **Total: ${feat.riceScore.total}**\n`;
         }
+        md += traceLine(feat, '- **Rastreabilidade:** ');
         md += `\n`;
       });
     });
@@ -527,6 +538,7 @@ export const exportService = {
         feat.userStories.forEach(us => {
           md += `### [${us.domain ? us.domain.toUpperCase() : 'CORE'}] ${us.title} (${us.storyPoints || 3} pts)\n`;
           md += `**Como** ${us.asA}, **eu quero** ${us.iWantTo}, **para que** ${us.soThat}.\n\n`;
+          md += traceLine(us, '- **Rastreabilidade:** ');
 
           if (us.evidenceQuote) {
             md += `> 💬 **Evidência de Discovery (${us.evidenceQuote.speaker}):**\n`;
@@ -543,7 +555,8 @@ export const exportService = {
           if (us.tasks.length > 0) {
             md += `**Tasks Técnicas:**\n`;
             us.tasks.forEach(t => {
-              md += `- [ ] \`[${t.type.toUpperCase()}]\` ${t.title} (${t.estimatedHours || 4}h)\n`;
+              const taskTrace = traceText(t);
+              md += `- [ ] \`[${t.type.toUpperCase()}]\` ${t.title} (${t.estimatedHours || 4}h)${taskTrace ? ` — Rastreabilidade: ${taskTrace}` : ''}\n`;
             });
             md += `\n`;
           }
@@ -629,16 +642,21 @@ export const exportService = {
     project.epics.forEach((epic, eIdx) => {
       spec += `### Phase ${eIdx + 1}: ${epic.title}\n`;
       spec += `> **Objective:** ${epic.objective}\n`;
-      spec += `> **Business Value:** ${epic.businessValue}\n\n`;
+      spec += `> **Business Value:** ${epic.businessValue}\n`;
+      spec += traceLine(epic, '> **Rastreabilidade:** ');
+      spec += `\n`;
 
       epic.features.forEach((feat, fIdx) => {
         spec += `#### Step ${eIdx + 1}.${fIdx + 1}: Implement Feature "${feat.title}"\n`;
         spec += `- **Goal:** ${feat.description}\n`;
-        spec += `- **Domain:** \`${feat.domain || 'core'}\` | **Effort Level:** \`${feat.effort}\`\n\n`;
+        spec += `- **Domain:** \`${feat.domain || 'core'}\` | **Effort Level:** \`${feat.effort}\`\n`;
+        spec += traceLine(feat, '- **Rastreabilidade:** ');
+        spec += `\n`;
 
         feat.userStories.forEach(us => {
           spec += `##### Task Unit [US-${us.id}]: ${us.title}\n`;
           spec += `- **User Value Statement:** As a ${us.asA}, I want to ${us.iWantTo}, so that ${us.soThat}.\n`;
+          spec += traceLine(us, '- **Rastreabilidade:** ');
           if (us.evidenceQuote) {
             spec += `- **Discovery Evidence:** "${us.evidenceQuote.text}" (Speaker: ${us.evidenceQuote.speaker})\n`;
           }
@@ -646,7 +664,8 @@ export const exportService = {
 
           spec += `\n###### Sub-tasks Breakdown for AI Coder:\n`;
           us.tasks.forEach(task => {
-            spec += `${taskCounter}. **[${task.type.toUpperCase()}]** \`${task.title}\` (Est: ${task.estimatedHours || 4}h)\n`;
+            const taskTrace = traceText(task);
+            spec += `${taskCounter}. **[${task.type.toUpperCase()}]** \`${task.title}\` (Est: ${task.estimatedHours || 4}h)${taskTrace ? ` — Rastreabilidade: ${taskTrace}` : ''}\n`;
             taskCounter++;
           });
 

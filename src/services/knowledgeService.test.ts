@@ -135,4 +135,25 @@ describe('searchProjectKnowledge', () => {
     expect(semanticHits[0].text).toContain('prontuário eletrônico');
     fetchSpy.mockRestore();
   });
+
+  it('não trava o copiloto se a API de embeddings não responder: aborta e volta para a busca local', async () => {
+    appendSegment(projectId, sessionId, seg('s1', 'Os médicos reclamam que o prontuário eletrônico é confuso'));
+    storageService.setOpenAiApiKey('sk-test-embeddings');
+    // Simula um fetch real: nunca resolve sozinho, mas rejeita quando o sinal aborta.
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(
+      (_input: RequestInfo | URL, init?: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new DOMException('A operação foi abortada.', 'AbortError')));
+        })
+    );
+
+    const startedAt = Date.now();
+    const hits = await searchProjectKnowledgeSemantic(load(), 'prontuário médico', 5, { embeddingTimeoutMs: 50 });
+    const elapsedMs = Date.now() - startedAt;
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(elapsedMs).toBeLessThan(2000);
+    expect(hits[0].text).toContain('prontuário eletrônico');
+    fetchSpy.mockRestore();
+  });
 });

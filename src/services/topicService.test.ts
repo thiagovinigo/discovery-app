@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { extractTopics, suggestTopicQuestions } from './topicService';
+import { extractTopics, suggestFocusQuestions, suggestTopicQuestions } from './topicService';
+import { reviewQuestion } from './interviewQuestionService';
 import type { LiveQuestionSuggestion, MeetingSession, TranscriptSegment } from '../types/discovery';
 
 let counter = 0;
@@ -175,5 +176,98 @@ describe('suggestTopicQuestions', () => {
 
   it('sem conversa, sem perguntas', () => {
     expect(suggestTopicQuestions(session([]))).toEqual([]);
+  });
+});
+
+describe('suggestTopicQuestions por tipo de sessão (E7.2)', () => {
+  // o construtor local de sessão aceita o tipo como 3º argumento
+  function sessionWithType(segments: TranscriptSegment[], type: MeetingSession['type']): MeetingSession {
+    return { ...session(segments), type };
+  }
+
+  it('em alinhamento, pergunta decisão, responsável, prazo ou bloqueio — não Mom Test', () => {
+    const questions = suggestTopicQuestions(sessionWithType([
+      talk('O cadastro de fornecedores é um problema'),
+      talk('O cadastro de fornecedores incomoda muito')
+    ], 'alignment'));
+
+    expect(questions.length).toBeGreaterThan(0);
+    expect(questions.some(q => /decidido|responsável|prazo|bloqueando/i.test(q.question))).toBe(true);
+    expect(questions.map(q => q.category)).not.toContain('mom_test');
+  });
+
+  it('em refinamento, pergunta aceite, escopo, dependência ou estimativa', () => {
+    const questions = suggestTopicQuestions(sessionWithType([
+      talk('O cadastro de fornecedores é um problema'),
+      talk('O cadastro de fornecedores incomoda muito')
+    ], 'refinement'));
+
+    expect(questions.length).toBeGreaterThan(0);
+    expect(questions.some(q => /critério de aceite|escopo|depende|estimativa/i.test(q.question))).toBe(true);
+  });
+
+  it('não pergunta o que a conversa já cobriu no tipo: decisão registrada não é perguntada de novo', () => {
+    const s = sessionWithType([
+      talk('O cadastro de fornecedores é um problema'),
+      talk('Ficou decidido que o cadastro de fornecedores vai para a próxima sprint, a Ana é responsável e o prazo é sexta')
+    ], 'alignment');
+
+    const questions = suggestTopicQuestions(s).map(q => q.question);
+
+    expect(questions.some(q => /já foi decidido/i.test(q))).toBe(false);
+    expect(questions.some(q => /responsável/i.test(q))).toBe(false);
+  });
+
+  it('todas as perguntas por tipo passam no avaliador', () => {
+    for (const type of ['alignment', 'refinement'] as const) {
+      const s = sessionWithType([
+        talk('O cadastro de fornecedores é um problema'),
+        talk('O cadastro de fornecedores incomoda muito')
+      ], type);
+      for (const q of suggestTopicQuestions(s)) {
+        expect(reviewQuestion(q.question).ok, `${type}: ${q.question}`).toBe(true);
+      }
+    }
+  });
+});
+
+describe('suggestFocusQuestions (E7.3)', () => {
+  const focused = (focus: string, type: MeetingSession['type'] = 'discovery'): MeetingSession => ({
+    ...session([talk('O cadastro de fornecedores é um problema')]),
+    type,
+    focus
+  });
+
+  it('sem foco, não há perguntas de foco', () => {
+    expect(suggestFocusQuestions(session([talk('O cadastro de fornecedores é um problema')]))).toEqual([]);
+    expect(suggestFocusQuestions({ ...focused('x'), focus: '   ' })).toEqual([]);
+  });
+
+  it('as perguntas citam o foco com as palavras do PO e têm ids estáveis', () => {
+    const questions = suggestFocusQuestions(focused('fechamento do mês'));
+
+    expect(questions.length).toBeGreaterThan(0);
+    expect(questions.every(q => q.question.includes('fechamento do mês'))).toBe(true);
+    expect(suggestFocusQuestions(focused('fechamento do mês')).map(q => q.id)).toEqual(questions.map(q => q.id));
+  });
+
+  it('mudar o foco muda as perguntas (o id carrega o foco, para não dedupar o foco novo com o antigo)', () => {
+    const a = suggestFocusQuestions(focused('fechamento do mês'));
+    const b = suggestFocusQuestions(focused('repasse aos lojistas'));
+
+    expect(b.map(q => q.id)).not.toEqual(a.map(q => q.id));
+    expect(b.every(q => q.question.includes('repasse aos lojistas'))).toBe(true);
+  });
+
+  it('não repete pergunta de foco que já está na lista da sala', () => {
+    const s = focused('fechamento do mês');
+    const [first] = suggestFocusQuestions(s);
+
+    expect(suggestFocusQuestions({ ...s, liveQuestions: [first] }).some(q => q.id === first.id)).toBe(false);
+  });
+
+  it('o foco muda as perguntas conforme o tipo: alinhamento pergunta decisão, refinamento pergunta aceite', () => {
+    expect(suggestFocusQuestions(focused('fechamento do mês', 'alignment')).some(q => /decidido|responsável|prazo/i.test(q.question))).toBe(true);
+    expect(suggestFocusQuestions(focused('fechamento do mês', 'refinement')).some(q => /critério de aceite|escopo/i.test(q.question))).toBe(true);
   });
 });

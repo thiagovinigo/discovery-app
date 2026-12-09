@@ -5,12 +5,15 @@ import {
   appendSegment,
   appendSegments,
   closeMeeting,
+  editMindMap,
   getActiveSessionContext,
   getLiveAutoInterval,
   markQuestionAsked,
+  proposeFocusQuestions,
   recordIncomingSegment,
   refreshLivePanels,
   setLiveAutoInterval,
+  setSessionFocus,
   shouldAutoUpdateLiveRoom
 } from './sessionService';
 import type { AnalysisResponse } from './geminiService';
@@ -373,5 +376,158 @@ describe('E12.4: atualização automática ao vivo a cada N falas e modo pausado
     const session = currentSession();
     expect(session.userFlowSteps.length).toBe(2);
     expect(session.mindMapNodes.some(n => n.type === 'topic')).toBe(true);
+  });
+});
+
+describe('setSessionFocus (E7.3)', () => {
+  it('salva o foco aparado e sessões antigas seguem sem foco', () => {
+    expect(currentSession().focus).toBeUndefined();
+
+    setSessionFocus(projectId, sessionId, '  decidir o prazo do fechamento  ');
+
+    expect(currentSession().focus).toBe('decidir o prazo do fechamento');
+  });
+
+  it('foco vazio limpa o foco, sem inventar texto', () => {
+    setSessionFocus(projectId, sessionId, 'decidir o prazo');
+    setSessionFocus(projectId, sessionId, '   ');
+
+    expect(currentSession().focus).toBeUndefined();
+  });
+
+  it('não mexe nas outras sessões e devolve undefined quando a sessão não existe', () => {
+    const otherId = storageService.createNewSession(projectId, 'Outra').id;
+    setSessionFocus(projectId, sessionId, 'foco da primeira');
+
+    expect(storageService.getAllProjects().find(p => p.id === projectId)!.sessions.find(s => s.id === otherId)!.focus).toBeUndefined();
+    expect(setSessionFocus(projectId, 'nao-existe', 'x')).toBeUndefined();
+  });
+});
+
+describe('proposeFocusQuestions (E7.3)', () => {
+  const withFocus = (focus: string, type: 'discovery' | 'alignment' | 'refinement' = 'discovery') => {
+    editMindMap(projectId, sessionId, s => ({ ...s, type, focus }));
+  };
+
+  it('acrescenta as perguntas do foco no topo da lista, sem apagar as anteriores', () => {
+    appendSegment(projectId, sessionId, { ...segment(1), text: 'O cadastro de fornecedores é um problema' });
+    refreshLivePanels(projectId, sessionId);
+    const before = currentSession().liveQuestions.map(q => q.id);
+    withFocus('fechamento do mês');
+
+    proposeFocusQuestions(projectId, sessionId);
+
+    const after = currentSession().liveQuestions;
+    expect(after.length).toBeGreaterThan(before.length);
+    expect(after.slice(0, after.length - before.length).every(q => q.question.includes('fechamento do mês'))).toBe(true);
+    expect(after.slice(after.length - before.length).map(q => q.id)).toEqual(before);
+  });
+
+  it('sem foco, não acrescenta nada', () => {
+    expect(proposeFocusQuestions(projectId, sessionId)).toBeDefined();
+    expect(currentSession().liveQuestions).toEqual([]);
+  });
+
+  it('chamar de novo não duplica: as perguntas do foco já estão na lista', () => {
+    withFocus('fechamento do mês');
+    proposeFocusQuestions(projectId, sessionId);
+    const first = currentSession().liveQuestions.map(q => q.id);
+
+    proposeFocusQuestions(projectId, sessionId);
+
+    expect(currentSession().liveQuestions.map(q => q.id)).toEqual(first);
+  });
+
+  it('mudar o foco propõe perguntas novas, sem apagar as do foco anterior', () => {
+    withFocus('fechamento do mês');
+    proposeFocusQuestions(projectId, sessionId);
+    withFocus('repasse aos lojistas');
+
+    proposeFocusQuestions(projectId, sessionId);
+
+    const questions = currentSession().liveQuestions.map(q => q.question);
+    expect(questions.some(q => q.includes('fechamento do mês'))).toBe(true);
+    expect(questions.some(q => q.includes('repasse aos lojistas'))).toBe(true);
+  });
+
+  it('as perguntas do foco seguem o tipo da sessão', () => {
+    withFocus('fechamento do mês', 'alignment');
+
+    proposeFocusQuestions(projectId, sessionId);
+
+    expect(currentSession().liveQuestions.some(q => /decidido|responsável|prazo/i.test(q.question))).toBe(true);
+  });
+
+  it('devolve undefined quando a sessão não existe', () => {
+    expect(proposeFocusQuestions(projectId, 'nao-existe')).toBeUndefined();
+  });
+});
+
+describe('closeMeeting por tipo de conversa (E7.4)', () => {
+  const talkAbout = () => appendSegments(projectId, sessionId, [
+    { ...segment(1), text: 'Primeiro eu baixo o extrato do banco' },
+    { ...segment(2), text: 'Depois confiro cada linha, a fórmula quebra toda semana' },
+    { ...segment(3), text: 'Ficou decidido que vamos adotar a conciliação automática' },
+    { ...segment(4), text: 'Eu vou mandar o relatório até sexta' },
+  ]);
+
+  it('alinhamento: as decisões da ata entram no Decision Log, com a ata e as ações combinadas', () => {
+    editMindMap(projectId, sessionId, s => ({ ...s, type: 'alignment' }));
+    talkAbout();
+
+    closeMeeting(projectId, sessionId);
+
+    const project = storageService.getAllProjects().find(p => p.id === projectId)!;
+    const session = project.sessions.find(s => s.id === sessionId)!;
+    expect(session.minutes?.decisions).toHaveLength(1);
+    expect(session.minutes?.actionItems.length).toBeGreaterThan(0);
+    expect(project.decisionLog).toHaveLength(1);
+    expect(project.decisionLog[0]).toMatchObject({
+      decision: expect.stringContaining('conciliação automática'),
+      status: 'approved'
+    });
+    expect(project.decisionLog[0].context).toContain(session.title);
+  });
+
+  it('alinhamento: encerrar duas vezes não duplica a decisão no Decision Log', () => {
+    editMindMap(projectId, sessionId, s => ({ ...s, type: 'alignment' }));
+    talkAbout();
+
+    closeMeeting(projectId, sessionId);
+    closeMeeting(projectId, sessionId);
+
+    expect(storageService.getAllProjects().find(p => p.id === projectId)!.decisionLog).toHaveLength(1);
+  });
+
+  it('discovery: a ata registra a decisão, mas o Decision Log não ganha entrada (a saída é dores, JTBD e mapa)', () => {
+    editMindMap(projectId, sessionId, s => ({
+      ...s,
+      painPoints: [{ id: 'p1', description: 'Fechamento demora dias', severity: 'high', frequencyScore: 4 }],
+      jtbds: [{ id: 'j1', context: 'No fechamento', job: 'Fechar sem planilha', outcome: 'Ganhar tempo', frequency: 'Mensal' }]
+    }));
+    talkAbout();
+
+    closeMeeting(projectId, sessionId);
+
+    const project = storageService.getAllProjects().find(p => p.id === projectId)!;
+    const session = project.sessions.find(s => s.id === sessionId)!;
+    expect(session.minutes?.decisions).toHaveLength(1);
+    expect(session.painPoints).toHaveLength(1);
+    expect(session.jtbds).toHaveLength(1);
+    expect(session.mindMapNodes.some(n => n.type === 'topic')).toBe(true);
+    expect(project.decisionLog).toEqual([]);
+  });
+
+  it('refinamento: o encerramento gera ata e mapa, e o backlog continua pela revisão (nada entra direto)', () => {
+    editMindMap(projectId, sessionId, s => ({ ...s, type: 'refinement' }));
+    talkAbout();
+
+    closeMeeting(projectId, sessionId);
+
+    const project = storageService.getAllProjects().find(p => p.id === projectId)!;
+    const session = project.sessions.find(s => s.id === sessionId)!;
+    expect(session.minutes).toBeDefined();
+    expect(project.epics).toEqual([]);
+    expect(project.decisionLog).toEqual([]);
   });
 });

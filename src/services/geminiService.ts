@@ -5,7 +5,7 @@ import { normalizeEpics, normalizeOkrs, normalizePrd } from './ai/normalizers';
 import { BACKLOG_SYSTEM_PROMPT, LIVE_ANALYSIS_SYSTEM_PROMPT } from './ai/prompts';
 import { filterQuestions } from './interviewQuestionService';
 import type { AnalysisResponse, BacklogResponse } from './ai/types';
-import type { JTBDItem, PainPoint } from '../types/discovery';
+import type { JTBDItem, MeetingType, PainPoint } from '../types/discovery';
 
 export type { AnalysisResponse, BacklogResponse, ResultSource } from './ai/types';
 
@@ -35,7 +35,8 @@ export const geminiService = {
 
   async analyzeLiveConversation(
     recentTranscripts: { speaker: string; text: string }[],
-    projectContext: string
+    projectContext: string,
+    options: { type?: MeetingType; focus?: string } = {}
   ): Promise<AnalysisResponse> {
     const apiKey = storageService.getApiKey();
     const model = storageService.getModel();
@@ -47,9 +48,15 @@ export const geminiService = {
 
     // A heurística olha só o que foi dito: com o rótulo do falante, "Usuário" disparava a regra de cliente
     const spokenText = recentTranscripts.map(t => t.text).join('\n');
+    // O tipo e o foco da sessão valem para os dois caminhos (IA e heurística offline)
+    const focus = options.focus?.trim();
+    const contextLines = [
+      `Tipo da conversa: ${options.type ?? 'discovery'}.`,
+      ...(focus ? [`Foco da sessão: "${focus}" — priorize perguntas sobre esse foco.`] : [])
+    ].join('\n');
 
     if (!apiKey) {
-      return { ...heuristicAnalysis(spokenText), source: 'offline' };
+      return { ...heuristicAnalysis(spokenText, { type: options.type, focus }), source: 'offline' };
     }
 
     try {
@@ -58,7 +65,7 @@ export const geminiService = {
         apiKey,
         model,
         systemPrompt: LIVE_ANALYSIS_SYSTEM_PROMPT,
-        userPrompt: `Contexto do Projeto: ${projectContext}\n\nTrecho recente da conversa:\n${conversationText}`
+        userPrompt: `Contexto do Projeto: ${projectContext}\n${contextLines}\n\nTrecho recente da conversa:\n${conversationText}`
       });
 
       const parsed = parseJsonLoose(rawText);
@@ -79,7 +86,7 @@ export const geminiService = {
     } catch (e: unknown) {
       console.warn('Erro ao processar com IA, acionando heurística offline:', e);
       return {
-        ...heuristicAnalysis(spokenText),
+        ...heuristicAnalysis(spokenText, { type: options.type, focus }),
         source: 'offline',
         error: errorMessage(e, 'Erro inesperado ao processar com a IA.')
       };

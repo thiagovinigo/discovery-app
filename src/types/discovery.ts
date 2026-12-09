@@ -15,7 +15,8 @@ export interface LiveQuestionSuggestion {
   id: string;
   question: string;
   reason: string; // Por que fazer essa pergunta agora
-  category: 'mom_test' | 'five_whys' | 'jtbd' | 'quantification' | 'premature_solution' | 'risk_validation';
+  category: 'mom_test' | 'five_whys' | 'jtbd' | 'quantification' | 'premature_solution' | 'risk_validation'
+    | 'decision' | 'owner' | 'deadline' | 'blocker' | 'acceptance' | 'scope' | 'dependency' | 'estimate';
   asked: boolean;
   timestamp: string;
 }
@@ -336,6 +337,8 @@ export interface MeetingSession {
   /** Objetivo e pauta combinados na agenda; aparecem na sala. */
   objective?: string;
   agenda?: string[];
+  /** Foco da sessão (E7.3): "o que queremos resolver agora", escrito pelo PO. Opcional: sessões antigas não têm foco. */
+  focus?: string;
   /** Ids de nós gerados automaticamente que o usuário apagou, para a análise não os recriar. */
   mindMapHiddenIds?: string[];
   /** Etapas da jornada tiradas da conversa que o usuário apagou; a análise não as traz de volta. */

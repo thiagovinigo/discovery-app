@@ -4,6 +4,7 @@ import { newId } from './ids';
 import { filterQuestions } from './interviewQuestionService';
 import { plain, searchProjectKnowledge } from './knowledgeService';
 import { storageService } from './storageService';
+import { focusQuestions } from './topicService';
 import type {
   AssistantAnswer,
   AssistantOutput,
@@ -299,12 +300,13 @@ function refinementProbes(alreadyAsked: string[]): AssistantProbe[] {
 // Orquestração: regras locais ou IA
 // ---------------------------------------------------------------------------------------------
 
-/** Gera a ajuda do tipo de conversa só com regras locais, sem IA. */
+/** Gera a ajuda do tipo de conversa só com regras locais, sem IA. Com foco, a primeira pergunta é sobre o foco. */
 export function assistOffline(
   mode: MeetingType,
   project: DiscoveryProject,
   segments: TranscriptSegment[],
-  alreadyAsked: string[] = []
+  alreadyAsked: string[] = [],
+  focus?: string
 ): AssistantOutput {
   const texts = segments.map(s => s.text);
   const base = {
@@ -315,12 +317,27 @@ export function assistOffline(
     basedOnSegmentIds: segments.map(s => s.id)
   };
 
+  let output: AssistantOutput;
   switch (mode) {
-    case 'interview': return { ...base, answers: suggestAnswers(project, extractQuestions(texts)) };
-    case 'alignment': return { ...base, topics: groupTopics(texts) };
-    case 'refinement': return { ...base, probes: refinementProbes(alreadyAsked) };
-    default: return { ...base, probes: deepProbes(project, texts, alreadyAsked) };
+    case 'interview': output = { ...base, answers: suggestAnswers(project, extractQuestions(texts)) }; break;
+    case 'alignment': output = { ...base, topics: groupTopics(texts) }; break;
+    case 'refinement': output = { ...base, probes: refinementProbes(alreadyAsked) }; break;
+    default: output = { ...base, probes: deepProbes(project, texts, alreadyAsked) };
   }
+
+  const focusText = focus?.trim();
+  if (focusText && output.probes && (mode === 'discovery' || mode === 'refinement')) {
+    const [first] = focusQuestions(focusText, mode);
+    if (first && !alreadyAsked.includes(first.question)) {
+      const focusProbe: AssistantProbe = {
+        question: first.question,
+        why: first.reason,
+        target: mode === 'refinement' ? 'spec' : 'prd'
+      };
+      output = { ...output, probes: [focusProbe, ...output.probes].slice(0, MAX_PROBES) };
+    }
+  }
+  return output;
 }
 
 /** Regras que toda pergunta de entrevista sugerida pela IA deve seguir (também usadas no prompt da análise ao vivo). */
@@ -384,16 +401,18 @@ export async function assist(
   mode: MeetingType,
   project: DiscoveryProject,
   segments: TranscriptSegment[],
-  alreadyAsked: string[]
+  alreadyAsked: string[],
+  focus?: string
 ): Promise<AssistantOutput> {
-  if (!storageService.getApiKey()) return assistOffline(mode, project, segments, alreadyAsked);
+  if (!storageService.getApiKey()) return assistOffline(mode, project, segments, alreadyAsked, focus);
 
   try {
     const recent = segments.map(s => `${s.speaker}: ${s.text}`).join('\n');
     const asked = alreadyAsked.length ? `\n\nPERGUNTAS JÁ FEITAS (não repetir):\n${alreadyAsked.map(q => `- ${q}`).join('\n')}` : '';
+    const focusLine = focus?.trim() ? `\n\nFoco da sessão: "${focus.trim()}" — priorize esse foco.` : '';
     const raw = await callAI({
       systemPrompt: SYSTEM_PROMPTS[mode],
-      userPrompt: `CONTEXTO DO PROJETO:\n${buildProjectContext(project)}${asked}\n\nTRECHO RECENTE DA CONVERSA:\n${recent}`,
+      userPrompt: `CONTEXTO DO PROJETO:\n${buildProjectContext(project)}${asked}${focusLine}\n\nTRECHO RECENTE DA CONVERSA:\n${recent}`,
       temperature: 0.4
     });
     return {
@@ -406,7 +425,7 @@ export async function assist(
     };
   } catch (e: unknown) {
     console.warn('Assistente: a IA falhou, usando regras locais:', e);
-    return { ...assistOffline(mode, project, segments, alreadyAsked), error: (e as { message?: string } | null)?.message || 'Erro ao consultar a IA.' };
+    return { ...assistOffline(mode, project, segments, alreadyAsked, focus), error: (e as { message?: string } | null)?.message || 'Erro ao consultar a IA.' };
   }
 }
 
@@ -473,7 +492,7 @@ export async function runAssistant(
   try {
     const previous = (session.assistant?.outputs ?? []).flatMap(o => o.probes?.map(p => p.question) ?? []);
     const asked = [...previous, ...session.liveQuestions.map(q => q.question)];
-    const output = await assist(session.type ?? 'discovery', project, segments, asked);
+    const output = await assist(session.type ?? 'discovery', project, segments, asked, session.focus);
 
     return storageService.updateProject(projectId, p => ({
       ...p,

@@ -98,6 +98,74 @@ describe('exports: validação, origem e itens invalidados (E8.8)', () => {
 
     expect(issues.find(i => i.fields.summary === firstStory.title)?.fields.labels).toContain('discovery-validated');
   });
+
+  it('o PRD traz validação, evidência, origem e fatiamento por item (épico, feature, história e task)', () => {
+    const [firstEpic, ...otherEpics] = project.epics;
+    const [firstFeature, ...otherFeatures] = firstEpic.features;
+    const [firstStory2, ...otherStories] = firstFeature.userStories;
+    const [firstTask, ...otherTasks] = firstStory2.tasks;
+    const p: DiscoveryProject = {
+      ...project,
+      epics: [{
+        ...firstEpic,
+        validation: { status: 'validated', evidences: [{ stance: 'confirms', quote: 'O épico foi confirmado', sessionTitle: 'Kickoff', timestamp: '01:00', at: '2026-01-01T10:00:00.000Z' }] },
+        features: [{
+          ...firstFeature,
+          origin: { author: 'user', quote: 'A feature veio da entrevista', createdAt: '2026-01-01T10:00:00.000Z' },
+          userStories: [{
+            ...firstStory2,
+            ...validatedMeta,
+            sliceOf: 's0',
+            origin: { author: 'ai', createdAt: '2026-01-01T10:00:00.000Z' },
+            changes: [{ at: '2026-01-01T10:00:00.000Z', summary: 'Fatiada de "Original"' }],
+            tasks: [{ ...firstTask, sliceOf: 't0' }, ...otherTasks]
+          }, ...otherStories]
+        }, ...otherFeatures]
+      }, ...otherEpics]
+    };
+
+    const prd = exportService.exportToPRD(p);
+    expect(prd).toContain('Validação: validado');
+    expect(prd).toContain('O épico foi confirmado');
+    expect(prd).toContain('Origem: usuário — "A feature veio da entrevista"');
+    expect(prd).toContain('Preciso disso toda semana');
+    expect(prd).toContain('Origem: IA');
+    expect(prd).toContain('Fatiado: Fatiada de "Original"');
+    expect(prd).toContain('Fatiado do item t0');
+  });
+
+  it('o SPEC traz validação, evidência, origem e fatiamento por história', () => {
+    const p = withFirstStory({
+      ...validatedMeta,
+      sliceOf: 's0',
+      origin: { author: 'ai', createdAt: '2026-01-01T10:00:00.000Z' },
+      changes: [{ at: '2026-01-01T10:00:00.000Z', summary: 'Fatiada de "Original"' }]
+    });
+
+    const spec = exportService.exportToAISpec(p);
+    expect(spec).toContain('Validação: validado');
+    expect(spec).toContain('Preciso disso toda semana');
+    expect(spec).toContain('Origem: IA');
+    expect(spec).toContain('Fatiado: Fatiada de "Original"');
+  });
+
+  it('projeto sem metadados: PRD e SPEC não ganham nenhuma linha de rastreio', () => {
+    expect(exportService.exportToPRD(project)).not.toContain('Rastreabilidade');
+    expect(exportService.exportToAISpec(project)).not.toContain('Rastreabilidade');
+  });
+
+  it('épico invalidado fica fora do PRD e do SPEC, mas volta com a opção de incluir invalidados', () => {
+    const [firstEpic, ...otherEpics] = project.epics;
+    const p: DiscoveryProject = {
+      ...project,
+      epics: [{ ...firstEpic, validation: { status: 'invalidated', evidences: [] } }, ...otherEpics]
+    };
+
+    expect(exportService.exportToPRD(p)).not.toContain(firstEpic.title);
+    expect(exportService.exportToAISpec(p)).not.toContain(firstEpic.title);
+    expect(exportService.exportToPRD(p, { includeInvalidated: true })).toContain(firstEpic.title);
+    expect(exportService.exportToAISpec(p, { includeInvalidated: true })).toContain(firstEpic.title);
+  });
 });
 
 describe('exportService.exportToJiraCsv', () => {

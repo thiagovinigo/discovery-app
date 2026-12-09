@@ -46,6 +46,7 @@ import { MinutesPanel } from './MinutesPanel';
 import { PrototypeView } from './PrototypeView';
 import { SessionAgendaCard } from './SessionAgendaCard';
 import { SessionClosingPanel } from './SessionClosingPanel';
+import { SessionFocusBar } from './SessionFocusBar';
 import { SessionPeopleBar } from './SessionPeopleBar';
 import { StoryMapView } from './StoryMapView';
 import { TopicsPanel } from './TopicsPanel';
@@ -92,6 +93,8 @@ export interface LiveRoomViewProps {
   onChangeParticipants: (ids: string[]) => void;
   onChangeSpeaker: (id: string | undefined) => void;
   onChangeSessionType: (type: MeetingType) => void;
+  onChangeSessionFocus: (focus: string) => void;
+  onProposeFocusQuestions: () => void;
   onToggleAssistant: (enabled: boolean) => void;
   onRunAssistantNow: () => void;
   onSaveClosing: (answers: ClosingAnswers) => void;
@@ -145,6 +148,8 @@ export const LiveRoomView: React.FC<LiveRoomViewProps> = ({
   onChangeParticipants,
   onChangeSpeaker,
   onChangeSessionType,
+  onChangeSessionFocus,
+  onProposeFocusQuestions,
   onToggleAssistant,
   onRunAssistantNow,
   onSaveClosing,
@@ -393,6 +398,12 @@ export const LiveRoomView: React.FC<LiveRoomViewProps> = ({
           <div role="tabpanel" style={{ flex: 1, minHeight: 0, overflowY: activeRightTab === 'topics' ? 'auto' : 'hidden' }}>
             {activeRightTab === 'topics' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                <SessionFocusBar
+                  key={`${currentSession.id}:${currentSession.focus ?? ''}`}
+                  focus={currentSession.focus}
+                  onChangeFocus={onChangeSessionFocus}
+                  onProposeFocusQuestions={onProposeFocusQuestions}
+                />
                 <TopicsPanel session={currentSession} />
                 <div style={{ minHeight: '340px' }}>
                   <LiveQuestionPrompter

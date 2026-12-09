@@ -16,11 +16,13 @@ import {
   getActiveSessionContext,
   getLiveAutoInterval,
   markQuestionAsked,
+  proposeFocusQuestions,
   recordIncomingSegment,
   refreshJourney,
   refreshMindMap,
   refreshStoryMap,
-  setLiveAutoInterval
+  setLiveAutoInterval,
+  setSessionFocus
 } from './services/sessionService';
 import { generateJourneyWithAI } from './services/journeyService';
 import { proposeStoryMapToBacklog, syncStoryMap } from './services/storyMapService';
@@ -199,7 +201,7 @@ export const App: React.FC = () => {
     if (!triggeredAutoUpdate) return;
 
     const recent = [...session.rawTranscript, newSeg].slice(-4).map(s => ({ speaker: s.speaker, text: s.text }));
-    const analysis = await geminiService.analyzeLiveConversation(recent, project.description);
+    const analysis = await geminiService.analyzeLiveConversation(recent, project.description, { type: session.type, focus: session.focus });
     if (analysis.error) {
       // Evita repetir o mesmo aviso a cada fala
       if (analysis.error !== lastAiErrorRef.current) {
@@ -485,6 +487,26 @@ export const App: React.FC = () => {
     refresh();
   };
 
+  /** Foco da sessão (E7.3): salvar muda as próximas perguntas e a análise, sem apagar as anteriores. */
+  const handleChangeSessionFocus = (sessionId: string, focus: string) => {
+    setSessionFocus(activeProject.id, sessionId, focus);
+    refresh();
+    showNotice('success', focus.trim() ? 'Foco da sessão atualizado.' : 'Foco da sessão removido.');
+  };
+
+  /** Botão "Propor novas perguntas": perguntas do foco atual entram no topo da lista. */
+  const handleProposeFocusQuestions = (sessionId: string) => {
+    const before = currentSession?.liveQuestions.length ?? 0;
+    const updated = proposeFocusQuestions(activeProject.id, sessionId);
+    refresh();
+    const after = updated?.sessions.find(s => s.id === sessionId)?.liveQuestions.length ?? before;
+    const added = after - before;
+    showNotice(
+      added > 0 ? 'success' : 'info',
+      added > 0 ? `${added} pergunta(s) sobre o foco adicionada(s).` : 'As perguntas sobre esse foco já estão na lista.'
+    );
+  };
+
   const handleToggleAssistant = (sessionId: string, enabled: boolean) => {
     setAssistantEnabled(activeProject.id, sessionId, enabled);
     refresh();
@@ -562,7 +584,7 @@ export const App: React.FC = () => {
         text: s.text
       }));
 
-      const analysis = await geminiService.analyzeLiveConversation(speechSlice, activeProject.description);
+      const analysis = await geminiService.analyzeLiveConversation(speechSlice, activeProject.description, { type: currentSession.type, focus: currentSession.focus });
 
       if (analysis.error) {
         showNotice('info', `Análise local offline realizada (${analysis.error})`);
@@ -604,7 +626,7 @@ export const App: React.FC = () => {
     try {
       setIsAnalyzingLive(true);
       const speechSlice = [...currentSession.rawTranscript, ...converted].slice(-12).map(s => ({ speaker: s.speaker, text: s.text }));
-      const analysis = await geminiService.analyzeLiveConversation(speechSlice, activeProject.description);
+      const analysis = await geminiService.analyzeLiveConversation(speechSlice, activeProject.description, { type: currentSession.type, focus: currentSession.focus });
 
       const updated = applyLiveAnalysis(activeProject.id, currentSession.id, analysis);
       refresh();
@@ -1039,6 +1061,8 @@ export const App: React.FC = () => {
               refresh();
             }}
             onChangeSessionType={(type) => currentSession && handleChangeSessionType(currentSession.id, type)}
+            onChangeSessionFocus={(focus) => currentSession && handleChangeSessionFocus(currentSession.id, focus)}
+            onProposeFocusQuestions={() => currentSession && handleProposeFocusQuestions(currentSession.id)}
             onToggleAssistant={(enabled) => currentSession && handleToggleAssistant(currentSession.id, enabled)}
             onRunAssistantNow={() => currentSession && handleRunAssistantNow(currentSession.id)}
             onSaveClosing={handleSaveClosing}

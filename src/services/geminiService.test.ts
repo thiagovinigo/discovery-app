@@ -111,6 +111,28 @@ describe('geminiService.analyzeLiveConversation: sem chave (heurística offline)
 
     expect(result.newQuestions.every(q => q.asked === false)).toBe(true);
   });
+
+  it('o tipo da sessão muda as perguntas offline: alinhamento pergunta responsável, não Mom Test', async () => {
+    const result = await geminiService.analyzeLiveConversation(
+      say('A triagem de pacientes tem muita demora e fila na recepção'),
+      'Contexto',
+      { type: 'alignment' }
+    );
+
+    expect(result.source).toBe('offline');
+    expect(result.newQuestions.map(q => q.category)).toContain('owner');
+    expect(result.newQuestions.map(q => q.category)).not.toContain('mom_test');
+  });
+
+  it('o foco da sessão vira a primeira pergunta offline, com as palavras do PO', async () => {
+    const result = await geminiService.analyzeLiveConversation(
+      say('A triagem de pacientes tem muita demora e fila na recepção'),
+      'Contexto',
+      { focus: 'tempo de espera na recepção' }
+    );
+
+    expect(result.newQuestions[0].question).toContain('tempo de espera na recepção');
+  });
 });
 
 describe('geminiService.analyzeLiveConversation: com chave', () => {
@@ -127,6 +149,20 @@ describe('geminiService.analyzeLiveConversation: com chave', () => {
     expect(call.userPrompt).toContain('Contexto do Projeto: Meu projeto');
     expect(call.userPrompt).toContain('Usuário: "olá"');
     expect(call.apiKey).toBe('sk-teste');
+  });
+
+  it('envia o tipo da conversa e o foco da sessão no pedido à IA', async () => {
+    callAIMock.mockResolvedValue('{}');
+
+    await geminiService.analyzeLiveConversation(
+      say('olá'),
+      'Meu projeto',
+      { type: 'alignment', focus: 'fechamento do mês' }
+    );
+
+    const prompt = callAIMock.mock.calls[0][0].userPrompt as string;
+    expect(prompt).toContain('Tipo da conversa: alignment');
+    expect(prompt).toContain('Foco da sessão: "fechamento do mês"');
   });
 
   it('reescreve ids e dá posição aos nós devolvidos pela IA', async () => {

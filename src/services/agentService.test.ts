@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { storageService } from './storageService';
 import { callAI } from './aiClient';
 import { addStakeholder } from './stakeholderService';
@@ -20,7 +20,15 @@ const ask = (text: string) => [{ role: 'user' as const, text }];
 beforeEach(() => {
   localStorage.clear();
   callAIMock.mockReset();
+  // chatWithProject chama a busca semântica, que faz fetch real de embeddings
+  // quando há chave OpenAI — sem este stub, os testes dependiam da rede e
+  // estouravam o timeout sob carga (2 falhas na suíte completa).
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, json: async () => ({}) }));
   projectId = storageService.createNewProject('Meu produto', 'Descrição do produto').id;
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 describe('buildProjectContext', () => {

@@ -1,5 +1,5 @@
 import { plain, tokens } from './knowledgeService';
-import type { LiveQuestionSuggestion, MeetingSession, TranscriptSegment } from '../types/discovery';
+import type { LiveQuestionSuggestion, MeetingSession, MeetingType, TranscriptSegment } from '../types/discovery';
 
 export interface TopicCoverage {
   /** Alguém contou um caso concreto. */
@@ -131,47 +131,129 @@ export function extractTopics(session: MeetingSession): SessionTopic[] {
 
 type Dimension = keyof TopicCoverage;
 
+interface TopicQuestionStep {
+  dimension: string;
+  category: LiveQuestionSuggestion['category'];
+  reason: string;
+  ask: (title: string) => string;
+  /** A conversa já cobre isto? Discovery lê `topic.coverage`; os outros tipos leem o texto do tópico. */
+  covered: (topic: SessionTopic, text: string) => boolean;
+}
+
+const byCoverage = (dimension: Dimension): TopicQuestionStep['covered'] => (topic) => topic.coverage[dimension];
+const byPattern = (pattern: RegExp): TopicQuestionStep['covered'] => (_topic, text) => pattern.test(plain(text));
+
 // Ordem em que as perguntas valem a pena: primeiro um caso real, depois o tamanho do problema
-const QUESTION_PLAN: { dimension: Dimension; category: LiveQuestionSuggestion['category']; reason: string; ask: (title: string) => string }[] = [
+const DISCOVERY_PLAN: TopicQuestionStep[] = [
   {
     dimension: 'example', category: 'mom_test',
     reason: 'Mom Test: um fato do passado recente vale mais do que uma opinião.',
-    ask: title => `Pode me contar o último caso real de "${title}"? Quando foi, quem estava envolvido e o que você fez em seguida?`
+    ask: title => `Pode me contar o último caso real de "${title}"? Quando foi, quem estava envolvido e o que você fez em seguida?`,
+    covered: byCoverage('example')
   },
   {
     dimension: 'impact', category: 'quantification',
     reason: 'Sem um número aproximado de tempo, dinheiro ou retrabalho, não dá para saber se vale resolver.',
-    ask: title => `Na última vez que "${title}" aconteceu, quanto tempo, dinheiro ou retrabalho isso custou? Pode dar um número, mesmo aproximado?`
+    ask: title => `Na última vez que "${title}" aconteceu, quanto tempo, dinheiro ou retrabalho isso custou? Pode dar um número, mesmo aproximado?`,
+    covered: byCoverage('impact')
   },
   {
     dimension: 'frequency', category: 'quantification',
     reason: 'A frequência mostra se é uma dor constante ou um caso raro.',
-    ask: title => `Qual a frequência de "${title}"? Nas últimas quatro semanas, quantas vezes aconteceu?`
+    ask: title => `Qual a frequência de "${title}"? Nas últimas quatro semanas, quantas vezes aconteceu?`,
+    covered: byCoverage('frequency')
   },
   {
     dimension: 'alternative', category: 'jtbd',
     reason: 'O que a pessoa faz hoje revela o que realmente incomoda e o que ela aceita como solução.',
-    ask: title => `O que vocês fazem hoje quando "${title}" acontece? Descreva o passo a passo da última vez, incluindo as ferramentas usadas.`
+    ask: title => `O que vocês fazem hoje quando "${title}" acontece? Descreva o passo a passo da última vez, incluindo as ferramentas usadas.`,
+    covered: byCoverage('alternative')
   }
 ];
 
+/** Alinhamento: o que falta saber é decisão, responsável, prazo e bloqueio — não caso real nem JTBD. */
+const ALIGNMENT_PLAN: TopicQuestionStep[] = [
+  {
+    dimension: 'decision', category: 'decision',
+    reason: 'Alinhamento: sem uma decisão registrada, o assunto volta na próxima reunião.',
+    ask: title => `Sobre "${title}": o que já foi decidido e o que ainda está em aberto?`,
+    covered: byPattern(/decidid|combinad|acordad|aprovad|fechamos|definid/)
+  },
+  {
+    dimension: 'owner', category: 'owner',
+    reason: 'Alinhamento: sem um responsável nomeado, ninguém leva o assunto adiante.',
+    ask: title => `Quem ficou responsável por "${title}" e como vocês acompanham o andamento?`,
+    covered: byPattern(/responsavel|fica com|ficou com|dono|quem vai/)
+  },
+  {
+    dimension: 'deadline', category: 'deadline',
+    reason: 'Alinhamento: sem prazo, a decisão não tem quando ser cobrada.',
+    ask: title => `Qual é o prazo combinado para "${title}" e o que acontece se ele estourar?`,
+    covered: byPattern(/prazo|ate o dia|dia \d|segunda|terca|quarta|quinta|sexta|data|quando/)
+  },
+  {
+    dimension: 'blocker', category: 'blocker',
+    reason: 'Alinhamento: o que trava o assunto precisa de um nome para desbloquear.',
+    ask: title => `O que está bloqueando "${title}" e quem pode desbloquear?`,
+    covered: byPattern(/bloqueio|bloquead|impedimento|depende|risco|preocup|travad/)
+  }
+];
+
+/** Refinamento: o que falta saber é aceite, escopo, dependência e estimativa. */
+const REFINEMENT_PLAN: TopicQuestionStep[] = [
+  {
+    dimension: 'acceptance', category: 'acceptance',
+    reason: 'Refinamento: sem critério de aceite observável, a história não pode ser verificada.',
+    ask: title => `Qual critério de aceite mostra que "${title}" está pronto e como ele é verificado?`,
+    covered: byPattern(/criterio|aceite|pronto quando|como saber|validar|teste|testar/)
+  },
+  {
+    dimension: 'scope', category: 'scope',
+    reason: 'Refinamento: deixar o limite explícito evita que o escopo cresça sem querer.',
+    ask: title => `O que entra no escopo de "${title}" e o que fica para depois?`,
+    covered: byPattern(/escopo|fora|dentro|inclui|nao entra|fica para depois|limite/)
+  },
+  {
+    dimension: 'dependency', category: 'dependency',
+    reason: 'Refinamento: dependências escondidas são a principal causa de atraso.',
+    ask: title => `De quais partes do sistema ou de quais times "${title}" depende para ser entregue?`,
+    covered: byPattern(/depende|dependencia|precisa de|outro time|integra/)
+  },
+  {
+    dimension: 'estimate', category: 'estimate',
+    reason: 'Refinamento: a incerteza declarada mostra onde falta conversar antes de começar.',
+    ask: title => `O que ainda é incerto na estimativa de "${title}" e o que falta para estimar?`,
+    covered: byPattern(/pontos|estimativa|quanto tempo|esforco|horas|dias de trabalho/)
+  }
+];
+
+const QUESTION_PLANS: Record<'discovery' | 'alignment' | 'refinement', TopicQuestionStep[]> = {
+  discovery: DISCOVERY_PLAN,
+  alignment: ALIGNMENT_PLAN,
+  refinement: REFINEMENT_PLAN
+};
+
 /**
- * Perguntas para fazer agora, uma por lacuna de cada assunto da conversa (caso real, impacto, frequência, alternativa
- * atual), com os assuntos mais citados primeiro. Não repete o que a conversa já respondeu nem o que já está na lista da
- * sala, feito ou não. Os ids são estáveis, então a sala pode juntar as perguntas novas sem duplicar.
+ * Perguntas para fazer agora, uma por lacuna de cada assunto da conversa, conforme o tipo da sessão: discovery pede
+ * caso real, impacto, frequência e alternativa atual; alinhamento pede decisão, responsável, prazo e bloqueio;
+ * refinamento pede aceite, escopo, dependência e estimativa. Não repete o que a conversa já respondeu nem o que já
+ * está na lista da sala, feito ou não. Os ids são estáveis, então a sala pode juntar as perguntas novas sem duplicar.
  */
 export function suggestTopicQuestions(session: MeetingSession): LiveQuestionSuggestion[] {
   const known = new Set(session.liveQuestions.flatMap(q => [q.id, plain(q.question).trim()]));
   const suggestions: LiveQuestionSuggestion[] = [];
   const pendingOf = (prefix: string): number => session.liveQuestions.filter(q => !q.asked && q.id.startsWith(prefix)).length;
   const pendingTotal = pendingOf('tq-');
+  const plan = QUESTION_PLANS[session.type === 'alignment' || session.type === 'refinement' ? session.type : 'discovery'];
+  const byId = new Map(session.rawTranscript.map(s => [s.id, s]));
 
   for (const topic of [...extractTopics(session)].sort((a, b) => b.mentions - a.mentions)) {
     // Perguntas deste assunto ainda por fazer contam no limite: a lista só cresce depois que o PO pergunta
     let forTopic = pendingOf(`tq-${topic.id}-`);
-    for (const step of QUESTION_PLAN) {
+    const text = topic.segmentIds.map(id => byId.get(id)?.text ?? '').join(' . ');
+    for (const step of plan) {
       if (forTopic >= MAX_QUESTIONS_PER_TOPIC) break;
-      if (topic.coverage[step.dimension]) continue;
+      if (step.covered(topic, text)) continue;
       const question = step.ask(topic.title);
       const id = `tq-${topic.id}-${step.dimension}`;
       if (known.has(id) || known.has(plain(question).trim())) continue;
@@ -180,4 +262,88 @@ export function suggestTopicQuestions(session: MeetingSession): LiveQuestionSugg
     }
   }
   return suggestions.slice(0, Math.max(0, MAX_QUESTIONS - pendingTotal));
+}
+
+const focusSlug = (focus: string): string =>
+  plain(focus).replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24) || 'foco';
+
+interface FocusQuestionTemplate {
+  category: LiveQuestionSuggestion['category'];
+  reason: string;
+  ask: (focus: string) => string;
+}
+
+/** Perguntas ancoradas no foco da sessão (E7.3), por tipo: o id carrega o foco, então mudar o foco gera perguntas novas. */
+const FOCUS_TEMPLATES: Record<'discovery' | 'alignment' | 'refinement', FocusQuestionTemplate[]> = {
+  discovery: [
+    {
+      category: 'mom_test',
+      reason: 'Mom Test: o foco da sessão pede um fato do passado recente, não uma opinião.',
+      ask: focus => `Sobre "${focus}": qual foi o último caso real em que isso apareceu?`
+    },
+    {
+      category: 'quantification',
+      reason: 'Sem um número, não dá para saber se o foco vale resolver agora.',
+      ask: focus => `Sobre "${focus}": quanto tempo, dinheiro ou retrabalho isso custou na última vez?`
+    },
+    {
+      category: 'jtbd',
+      reason: 'O que a pessoa faz hoje sobre o foco revela o que realmente incomoda.',
+      ask: focus => `Sobre "${focus}": o que vocês fazem hoje quando isso acontece?`
+    }
+  ],
+  alignment: [
+    {
+      category: 'decision',
+      reason: 'Alinhamento: o foco só avança com decisão, responsável e prazo combinados.',
+      ask: focus => `Sobre "${focus}": o que já foi decidido, quem é o responsável e qual é o prazo?`
+    },
+    {
+      category: 'blocker',
+      reason: 'Alinhamento: o que trava a decisão precisa de um nome para desbloquear.',
+      ask: focus => `Sobre "${focus}": o que está bloqueando a decisão e quem pode desbloquear?`
+    }
+  ],
+  refinement: [
+    {
+      category: 'acceptance',
+      reason: 'Refinamento: o foco precisa de um critério de aceite observável.',
+      ask: focus => `Sobre "${focus}": qual critério de aceite mostra que está pronto?`
+    },
+    {
+      category: 'scope',
+      reason: 'Refinamento: deixar o limite explícito evita que o escopo cresça.',
+      ask: focus => `Sobre "${focus}": o que entra no escopo e o que fica para depois?`
+    },
+    {
+      category: 'dependency',
+      reason: 'Refinamento: dependências escondidas são a principal causa de atraso.',
+      ask: focus => `Sobre "${focus}": de quais partes do sistema ou de quais times isso depende?`
+    }
+  ]
+};
+
+/** Perguntas sobre o foco, sem olhar a lista da sala (para propor, use `suggestFocusQuestions`, que dedupa). */
+export function focusQuestions(focus: string, type: MeetingType = 'discovery'): LiveQuestionSuggestion[] {
+  const clean = focus.trim();
+  if (!clean) return [];
+  const effective = type === 'alignment' || type === 'refinement' ? type : 'discovery';
+  return FOCUS_TEMPLATES[effective].map((template, i) => ({
+    id: `fq-${focusSlug(clean)}-${i}`,
+    question: template.ask(clean),
+    reason: template.reason,
+    category: template.category,
+    asked: false,
+    timestamp: 'Agora'
+  }));
+}
+
+/** Perguntas sobre o foco da sessão que ainda não estão na lista da sala. Sem foco, não há perguntas. */
+export function suggestFocusQuestions(session: MeetingSession): LiveQuestionSuggestion[] {
+  const focus = session.focus?.trim();
+  if (!focus) return [];
+  const known = new Set(session.liveQuestions.flatMap(q => [q.id, plain(q.question).trim()]));
+  return focusQuestions(focus, session.type ?? 'discovery').filter(
+    q => !known.has(q.id) && !known.has(plain(q.question).trim())
+  );
 }

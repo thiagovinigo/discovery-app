@@ -10,7 +10,14 @@ import {
   DollarSign,
   Search,
   ShieldCheck,
-  Sparkles
+  Sparkles,
+  CalendarClock,
+  User,
+  ShieldAlert,
+  ClipboardCheck,
+  Scissors,
+  Link2,
+  Calculator
 } from 'lucide-react';
 
 interface LiveQuestionPrompterProps {
@@ -64,6 +71,54 @@ export const LiveQuestionPrompter: React.FC<LiveQuestionPrompterProps> = ({
         return (
           <span className="badge badge-emerald">
             <ShieldCheck size={12} /> Validação de Risco
+          </span>
+        );
+      case 'decision':
+        return (
+          <span className="badge badge-primary">
+            <CheckCircle size={12} /> Decisão
+          </span>
+        );
+      case 'owner':
+        return (
+          <span className="badge badge-cyan">
+            <User size={12} /> Responsável
+          </span>
+        );
+      case 'deadline':
+        return (
+          <span className="badge badge-amber">
+            <CalendarClock size={12} /> Prazo
+          </span>
+        );
+      case 'blocker':
+        return (
+          <span className="badge badge-rose">
+            <ShieldAlert size={12} /> Bloqueio
+          </span>
+        );
+      case 'acceptance':
+        return (
+          <span className="badge badge-emerald">
+            <ClipboardCheck size={12} /> Critério de aceite
+          </span>
+        );
+      case 'scope':
+        return (
+          <span className="badge badge-cyan">
+            <Scissors size={12} /> Escopo
+          </span>
+        );
+      case 'dependency':
+        return (
+          <span className="badge badge-primary">
+            <Link2 size={12} /> Dependência
+          </span>
+        );
+      case 'estimate':
+        return (
+          <span className="badge badge-amber">
+            <Calculator size={12} /> Estimativa
           </span>
         );
       default:

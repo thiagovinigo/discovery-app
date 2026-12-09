@@ -307,3 +307,47 @@ describe('controle do assistente na sala', () => {
     expect(await runAssistant(projectId, 'nao-existe', { force: true })).toBeUndefined();
   });
 });
+
+describe('foco da sessão (E7.3)', () => {
+  it('offline: o foco vira a primeira pergunta do assistente, em discovery e em refinamento', () => {
+    const segments = [seg('1', 'O problema é o atraso nos repasses')];
+
+    const discovery = assistOffline('discovery', load(), segments, [], 'fechamento do mês');
+    expect(discovery.probes?.[0].question).toContain('fechamento do mês');
+    expect(discovery.probes?.[0].target).toBe('prd');
+
+    const refinement = assistOffline('refinement', load(), segments, [], 'fechamento do mês');
+    expect(refinement.probes?.[0].question).toContain('fechamento do mês');
+    expect(refinement.probes?.[0].target).toBe('spec');
+  });
+
+  it('offline: sem foco, o assistente não inventa pergunta de foco', () => {
+    const out = assistOffline('discovery', load(), [seg('1', 'O problema é o atraso nos repasses')]);
+
+    expect(out.probes?.some(p => /Sobre "/.test(p.question))).toBe(false);
+  });
+
+  it('com IA: o foco vai no pedido, com as palavras do PO', async () => {
+    storageService.setApiKey('sk-teste');
+    callAIMock.mockResolvedValue(JSON.stringify({ probes: [{ question: 'Q?', why: 'p', target: 'prd' }] }));
+
+    await assist('discovery', load(), [seg('1', 'texto')], [], 'fechamento do mês');
+
+    expect(callAIMock.mock.calls[0][0].userPrompt).toContain('Foco da sessão: "fechamento do mês"');
+  });
+
+  it('runAssistant lê o foco salvo na sessão e o usa offline, sem chamar IA', async () => {
+    storageService.updateProject(projectId, p => ({
+      ...p,
+      sessions: p.sessions.map(s => (s.id === sessionId ? { ...s, focus: 'fechamento do mês' } : s))
+    }));
+    appendSegment(projectId, sessionId, seg('a', 'O problema é o atraso nos repasses'));
+
+    await runAssistant(projectId, sessionId);
+
+    const [output] = session().assistant!.outputs;
+    expect(output.source).toBe('offline');
+    expect(output.probes?.[0].question).toContain('fechamento do mês');
+    expect(callAIMock).not.toHaveBeenCalled();
+  });
+});

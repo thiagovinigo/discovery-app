@@ -180,11 +180,14 @@ export function cosineSimilarity(a: number[], b: number[]): number {
 /**
  * Busca semântica por embeddings (`text-embedding-3-small`) no Copiloto (E12.7),
  * com fallback automático para a busca local (`searchProjectKnowledge`) quando não há chave OpenAI ou ocorre erro.
+ * A chamada de embeddings tem timeout (padrão 5s): sem ele, uma API lenta travava o copiloto
+ * e, nos testes, um `fetch` real com chave falsa estourava o timeout do Vitest.
  */
 export async function searchProjectKnowledgeSemantic(
   project: DiscoveryProject,
   query: string,
-  limit = 5
+  limit = 5,
+  options?: { embeddingTimeoutMs?: number }
 ): Promise<KnowledgeHit[]> {
   const localHits = searchProjectKnowledge(project, query, limit);
   const openAiKey = storageService.getOpenAiApiKey();
@@ -204,7 +207,8 @@ export async function searchProjectKnowledgeSemantic(
       body: JSON.stringify({
         model: 'text-embedding-3-small',
         input
-      })
+      }),
+      signal: AbortSignal.timeout(options?.embeddingTimeoutMs ?? 5000)
     });
 
     if (!response.ok) return localHits;

@@ -1,11 +1,12 @@
 import { storageService } from './storageService';
+import { newId } from './ids';
 import type { AnalysisResponse } from './geminiService';
 import { syncJourney } from './journeyService';
 import { withMinutes } from './minutesService';
 import { syncMindMap } from './mindMapService';
 import { suggestFollowUps } from './interviewQuestionService';
 import { syncStoryMap } from './storyMapService';
-import { suggestTopicQuestions } from './topicService';
+import { suggestFocusQuestions, suggestTopicQuestions } from './topicService';
 import type { DiscoveryProject, MeetingSession, TranscriptSegment } from '../types/discovery';
 
 const STORAGE_KEY_LIVE_AUTO_INTERVAL = 'discovery_done_live_auto_interval_v1';
@@ -107,15 +108,46 @@ function mergeAnalysis(session: MeetingSession, project: DiscoveryProject, analy
   return syncLivePanels(merged, project);
 }
 
+/** Chave de uma decisão no Decision Log, para não registrar a mesma decisão duas vezes ao encerrar de novo. */
+const decisionKey = (decision: string, date: string): string =>
+  `${date}::${decision.toLowerCase().replace(/\s+/g, ' ').trim()}`;
+
 /**
- * Encerra a reunião: refaz mapa, jornada e story map com tudo o que foi dito e gera a ata. Não chama IA e não apaga nada;
- * o backlog continua sendo gerado à parte, pelo painel de revisão.
+ * Encerra a reunião: refaz mapa, jornada e story map com tudo o que foi dito e gera a ata. Não chama IA e não apaga
+ * nada. A saída própria de cada tipo (E7.4): discovery mantém dores, JTBDs e mapa mental; alinhamento leva as
+ * decisões da ata para o Decision Log (ata e ações combinadas já estão na ata); refinamento não cria backlog direto —
+ * as histórias e os critérios entram pela revisão de propostas ("Gerar propostas para o backlog").
  */
 export function closeMeeting(projectId: string, sessionId: string): DiscoveryProject | undefined {
-  return updateSession(projectId, sessionId, (s, p) => {
-    const stakeholders = p.stakeholders ?? [];
-    return withMinutes(syncStoryMap(syncJourney(syncMindMap(s, p.name, stakeholders), stakeholders)), stakeholders);
-  });
+  const project = storageService.getAllProjects().find(p => p.id === projectId);
+  const session = project?.sessions.find(s => s.id === sessionId);
+  if (!project || !session) return undefined;
+
+  const stakeholders = project.stakeholders ?? [];
+  const closed = withMinutes(syncStoryMap(syncJourney(syncMindMap(session, project.name, stakeholders), stakeholders)), stakeholders);
+
+  let decisionLog = project.decisionLog;
+  if ((session.type ?? 'discovery') === 'alignment' && closed.minutes) {
+    const seen = new Set(decisionLog.map(d => decisionKey(d.decision, d.date)));
+    const fresh = closed.minutes.decisions
+      .filter(d => !seen.has(decisionKey(d.text, session.date)))
+      .map(d => ({
+        id: newId('dec'),
+        date: session.date,
+        decision: d.text,
+        context: `Ata da reunião "${session.title}"`,
+        driver: d.speaker,
+        consequences: `Decisão registrada na ata de ${session.date}; ações combinadas na ata: ${closed.minutes!.actionItems.length}.`,
+        status: 'approved' as const
+      }));
+    if (fresh.length > 0) decisionLog = [...decisionLog, ...fresh];
+  }
+
+  return storageService.updateProject(projectId, p => ({
+    ...p,
+    decisionLog,
+    sessions: p.sessions.map(s => (s.id === sessionId ? closed : s))
+  }));
 }
 
 /** Atualiza todos os painéis ao vivo (perguntas, mapa mental, jornada e story map) usando regras locais, sem IA. */
@@ -145,6 +177,24 @@ export function editMindMap(
   edit: (session: MeetingSession) => MeetingSession
 ): DiscoveryProject | undefined {
   return updateSession(projectId, sessionId, s => edit(s));
+}
+
+/** Salva o foco da sessão (E7.3): "o que queremos resolver agora". Vazio limpa o foco; nunca inventa texto. */
+export function setSessionFocus(projectId: string, sessionId: string, focus: string): DiscoveryProject | undefined {
+  const trimmed = focus.trim();
+  return updateSession(projectId, sessionId, s => ({ ...s, focus: trimmed || undefined }));
+}
+
+/**
+ * Propõe as perguntas do foco atual (E7.3): entram no topo da lista, sem apagar as anteriores e sem duplicar
+ * as que já estão lá. Mudar o foco propõe perguntas novas. Sem foco, não acrescenta nada.
+ */
+export function proposeFocusQuestions(projectId: string, sessionId: string): DiscoveryProject | undefined {
+  return updateSession(projectId, sessionId, s => {
+    const fresh = suggestFocusQuestions(s);
+    if (fresh.length === 0) return s;
+    return { ...s, liveQuestions: [...fresh, ...s.liveQuestions] };
+  });
 }
 
 /**
