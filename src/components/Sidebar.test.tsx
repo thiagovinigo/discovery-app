@@ -79,3 +79,19 @@ describe('Sidebar: as 5 áreas e o menu de apoio', () => {
     expect(screen.queryByText(/Liquidação/)).toBeNull();
   });
 });
+
+describe('Sidebar: saída única e rótulos claros (Fase 1)', () => {
+  it('não duplica a saída para Gestão de Projetos: ela vive só no cabeçalho', () => {
+    renderSidebar();
+
+    expect(screen.queryByRole('button', { name: /Gestão de Projetos/ })).toBeNull();
+    expect(screen.getByText('Meu produto')).toBeTruthy();
+  });
+
+  it('o item do segundo cérebro não carrega a sigla C.O.D.E. no menu', () => {
+    renderSidebar();
+
+    expect(screen.getByRole('button', { name: 'Segundo Cérebro' })).toBeTruthy();
+    expect(screen.queryByText(/C\.O\.D\.E\./)).toBeNull();
+  });
+});

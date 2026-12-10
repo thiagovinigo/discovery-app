@@ -2,6 +2,7 @@ import { DiscoveryProject, Epic, MeetingSession } from '../types/discovery';
 import { isFilled } from './interviewService';
 import { ROLE_LABELS } from './stakeholderService';
 import { validationOf } from './backlogItemService';
+import { storageService } from './storageService';
 import { traceLines, withoutInvalidated } from './exportTrace';
 import type { ExportOptions } from './exportTrace';
 
@@ -698,6 +699,226 @@ export const exportService = {
     spec += `- [ ] No secrets or credentials are committed.\n`;
 
     return spec;
+  },
+
+  /**
+   * Cenário Gherkin completo quando Dado, Quando e Então estão preenchidos — a mesma regra de
+   * `verificationService` (checagem `complete-gherkin`). Cenário incompleto não é completado: é marcado.
+   */
+  exportToQA(source: DiscoveryProject, options?: ExportOptions): string {
+    const project = withoutInvalidated(source, options);
+    const epics = project.epics;
+    const features = epics.flatMap(e => e.features);
+    const stories = features.flatMap(f => f.userStories);
+    const criteria = stories.flatMap(s => s.acceptanceCriteria);
+    const complete = criteria.filter(c => isFilled(c.given) && isFilled(c.when) && isFilled(c.then)).length;
+    const withoutCriteria = stories.filter(s => s.acceptanceCriteria.length === 0).length;
+    const qaTasks = stories.flatMap(s => s.tasks).filter(t => t.type === 'qa').length;
+
+    let md = `# QA.md — Critérios de Aceite e Cenários de Teste\n\n`;
+    md += `> **Projeto:** ${project.name} | **Gerado em:** ${new Date().toISOString()}\n`;
+    md += `> Fonte: os critérios de aceite (Gherkin) das histórias do backlog. Histórias invalidadas ficam fora por padrão. Nada aqui foi inventado: história sem critério sai como "Não informado".\n\n`;
+    md += `## Cobertura\n\n`;
+    md += `- Épicos: ${epics.length} | Features: ${features.length} | Histórias: ${stories.length}\n`;
+    md += `- Cenários Gherkin: ${criteria.length} (completos: ${complete}, incompletos: ${criteria.length - complete})\n`;
+    md += `- Histórias sem critérios de aceite: ${withoutCriteria}\n`;
+    md += `- Tasks de QA: ${qaTasks}\n\n`;
+
+    if (stories.length === 0) {
+      md += `Nenhuma história no backlog ainda.\n`;
+      return md;
+    }
+
+    for (const epic of epics) {
+      md += `## Épico: ${epic.title} (${EPIC_STATUS_LABELS[epic.status]})\n\n`;
+      md += traceLine(epic, '- **Rastreabilidade:** ');
+      for (const feat of epic.features) {
+        md += `### Feature: ${feat.title}\n\n`;
+        md += traceLine(feat, '- **Rastreabilidade:** ');
+        for (const us of feat.userStories) {
+          md += `#### História: ${us.title} (${us.storyPoints ? `${us.storyPoints} pts` : 'pontos não informados'})\n\n`;
+          // 3Ws refinado (Fase 3) tem preferência sobre os campos crus; campo refinado vazio
+          // volta ao cru, para um refinamento parcial não apagar dado real.
+          const who = us.refinement?.threeWs.who?.trim() ? us.refinement.threeWs.who : us.asA;
+          const what = us.refinement?.threeWs.what?.trim() ? us.refinement.threeWs.what : us.iWantTo;
+          const why = us.refinement?.threeWs.why?.trim() ? us.refinement.threeWs.why : us.soThat;
+          md += `- **3Ws:** Quem: ${informed(who)} | O quê: ${informed(what)} | Por quê: ${informed(why)}${us.refinement ? ' *(refinado)*' : ''}\n`;
+          md += traceLine(us, '- **Rastreabilidade:** ');
+          if (us.evidenceQuote) {
+            md += `> 💬 **Evidência:** "${us.evidenceQuote.text}" — ${us.evidenceQuote.speaker}${us.evidenceQuote.sessionTitle ? ` (${us.evidenceQuote.sessionTitle})` : ''}\n`;
+          }
+          md += `\n`;
+
+          if (us.acceptanceCriteria.length === 0) {
+            md += `**Critérios de aceite: Não informado.**\n\n`;
+          } else {
+            md += `**Critérios de aceite:**\n\n`;
+            for (const ac of us.acceptanceCriteria) {
+              md += `\`\`\`gherkin\nCenário: ${ac.scenario}\nDado que ${ac.given}\nQuando ${ac.when}\nEntão ${ac.then}\n\`\`\`\n\n`;
+              const missing = [
+                isFilled(ac.given) ? null : 'Dado',
+                isFilled(ac.when) ? null : 'Quando',
+                isFilled(ac.then) ? null : 'Então'
+              ].filter((part): part is string => part !== null);
+              if (missing.length > 0) {
+                md += `> ⚠️ Cenário incompleto: falta ${missing.join(', ')}.\n\n`;
+              }
+            }
+          }
+
+          const storyQaTasks = us.tasks.filter(t => t.type === 'qa');
+          if (storyQaTasks.length > 0) {
+            md += `**Tasks de teste (QA):**\n`;
+            for (const task of storyQaTasks) {
+              md += `- [ ] ${task.title} (${task.estimatedHours || 4}h) — ${task.status}\n`;
+            }
+            md += `\n`;
+          } else {
+            md += `Nenhuma task de QA registrada.\n\n`;
+          }
+
+          const dor = us.dorChecklist ?? [];
+          const dod = us.dodChecklist ?? [];
+          if (dor.length === 0 && dod.length === 0) {
+            md += `**DoR/DoD:** Não informado.\n\n`;
+          } else {
+            if (dor.length > 0) {
+              md += `**DoR:**\n`;
+              dor.forEach(d => { md += `- [${d.checked ? 'x' : ' '}] ${d.label}\n`; });
+            }
+            if (dod.length > 0) {
+              md += `**DoD:**\n`;
+              dod.forEach(d => { md += `- [${d.checked ? 'x' : ' '}] ${d.label}\n`; });
+            }
+            md += `\n`;
+          }
+        }
+      }
+    }
+
+    return md;
+  },
+
+  /**
+   * Retrato da arquitetura apurado no código (branch `main`, 10/12/2026): stack do `package.json`,
+   * módulos reais (`src/services`, `src/state`, `src/components`, `src/types`) e onde os dados ficam
+   * (`storageService`). As contagens por projeto vêm do projeto gerado; o resto é estático e datado —
+   * mudanças no código depois dessa data só aparecem aqui quando este texto for revisado.
+   */
+  exportToArq(source: DiscoveryProject, options?: ExportOptions): string {
+    const project = withoutInvalidated(source, options);
+    const features = project.epics.flatMap(e => e.features);
+    const stories = features.flatMap(f => f.userStories);
+    const tasks = stories.flatMap(s => s.tasks);
+
+    let md = `# ARQ.md — Arquitetura\n\n`;
+    md += `> **Projeto:** ${project.name} | **Gerado em:** ${new Date().toISOString()}\n`;
+    md += `> Retrato da arquitetura apurado no código em 10/12/2026 (branch \`main\`). O que não foi apurado está como "Não informado".\n\n`;
+
+    md += `## 1. Visão geral\n\n`;
+    md += `App 100% client-side, sem backend, sem contas de usuário e sem colaboração em tempo real. React 19 + Vite + TypeScript. Os dados ficam no navegador (localStorage com espelho em IndexedDB). A IA usa a chave do próprio usuário (OpenAI ou Gemini), com fallback heurístico offline.\n\n`;
+
+    md += `## 2. Stack (package.json)\n\n`;
+    md += `| Camada | Tecnologia |\n`;
+    md += `|---|---|\n`;
+    md += `| Linguagem | TypeScript ~6.0.2 (modo estrito) |\n`;
+    md += `| UI | React ^19.2.8 + React DOM ^19.2.8 |\n`;
+    md += `| Build/dev | Vite ^8.3.0 + @vitejs/plugin-react ^6.1.1 |\n`;
+    md += `| Ícones | lucide-react ^1.58.0 |\n`;
+    md += `| Efeitos | canvas-confetti ^1.9.4 |\n`;
+    md += `| Testes | Vitest ^5.0.5, jsdom ^30.1.3, Testing Library, fake-indexeddb ^6.2.6 |\n`;
+    md += `| Lint | Oxlint ^1.81.0 (não ESLint) |\n\n`;
+    md += `Não há backend, banco de dados servidor, router, gerenciador de estado externo nem dependência de CSS-in-JS.\n\n`;
+
+    md += `## 3. Módulos\n\n`;
+    md += `### 3.1 Entrada e roteamento\n\n`;
+    md += `- \`src/main.tsx\` (entry point); \`src/App.tsx\` (244 linhas, composição: estado + hooks extraídos + render das telas); \`src/components/AppRoutes.tsx\` (493 linhas, render das telas por hash); \`src/state/useHashView.ts\` (a tela ativa vive em \`location.hash\`, ex. \`#/backlog\`); \`src/components/Sidebar.tsx\` (único menu). Sem biblioteca de rotas.\n\n`;
+    md += `### 3.2 Estado e persistência\n\n`;
+    md += `- \`src/state/useProjects.ts\` (fonte única: \`projects\` + \`activeProject\`); serviços escrevem via \`storageService.updateProject(projectId, fn)\` (atualização imutável) e a tela chama \`refresh()\`; \`src/state/projectActions.ts\`, \`backlogActions.ts\` e \`sessionActions.ts\` (fábricas puras de handlers com dependências explícitas); \`src/state/useRecording.ts\`, \`useNotices.ts\`, \`useShortcuts.ts\`, \`useDictation.ts\`, \`useLegacyMapMigration.ts\` e \`pendingReviewStore.ts\`.\n\n`;
+    md += `### 3.3 Serviços (48 arquivos .ts em \`src/services/\`, mais 5 em \`src/services/ai/\`)\n\n`;
+    md += `- Captura e análise ao vivo: \`sessionService\`, \`audioService\`, \`whisperFilter\`, \`topicService\`, \`agendaDoubtService\`, \`mindMapService\`, \`journeyService\`, \`storyMapService\`, \`prototypeService\`, \`minutesService\`, \`speakerService\`, \`interviewQuestionService\`, \`assistantService\`, \`realtimeTranscriptionService\`.\n`;
+    md += `- Backlog vivo: \`backlogItemService\`, \`backlogMerge\`, \`backlogProposals\`, \`slicingService\`, \`verificationService\`, \`evidenceService\`, \`backlogHistoryService\`, \`exportTrace\`, \`exportService\`, \`insightService\`, \`backlogGeneration\`, \`offlineBacklog\`, \`generationInput\`, \`attentionService\`.\n`;
+    md += `- PO e copiloto: \`interviewService\`, \`meetingService\`, \`meetingCopilotService\`, \`stakeholderService\`, \`noteService\`, \`knowledgeService\`, \`agentService\`, \`studioAgentService\`, \`studioTemplates\`.\n`;
+    md += `- IA: \`aiClient\` (\`callAI\`, único ponto de entrada), \`geminiClient\`, \`openAiClient\`, \`geminiService\`, \`ai/types\`, \`ai/normalizers\`, \`ai/prompts\`, \`ai/heuristics\`, \`ai/questionTemplates\`.\n`;
+    md += `- Discovery de IA e Automação (E13): \`automationDiscoveryService\`, \`jevDecisionService\`, \`projectBlueprints\`.\n`;
+    md += `- Persistência e apoio: \`storageService\`, \`ids\`, \`githubCrawlerService\`, \`mockDataService\` (dados de exemplo legados, não semeados em projetos novos).\n\n`;
+    md += `### 3.4 Componentes (71 arquivos .tsx em \`src/components/\`, com subpastas)\n\n`;
+    md += `- Telas por etapa: Gestão (\`ProjectsHomeView\`, \`ProjectsListView\`, \`ProjectHubView\`); Visão (\`StakeholdersView\`, \`NotesView\`); Captura (\`AgendaView\`, \`LiveRoomView\`, \`MeetingsView\`); Análise (\`AutomationDiscoveryView\`, \`SecondBrainDashboardView\`, \`CopilotView\`); Backlog (\`DiscoveryToDoneView\`, \`RefineView\`); Entrega (\`ProjectDocumentationView\`, \`AgentStudioView\`); Apoio (\`InterviewView\`, \`AgileKnowledgeHubView\`).\n`;
+    md += `- Painéis da sala ao vivo: \`LiveTranscriptionView\`, \`LiveQuestionPrompter\`, \`TopicsPanel\`, \`MindMapCanvas\`, \`UserFlowView\`, \`StoryMapView\`, \`PrototypeView\`, \`MinutesPanel\`, \`SessionClosingPanel\`, \`SessionFocusBar\`, \`SessionAgendaCard\`, \`SessionPeopleBar\`, \`SessionSourcePicker\`, \`AudioCaptureBar\`, \`AssistantPanel\`, \`AgentPanel\`, \`EvidencePanel\`, \`StorySliceDialog\`, \`BacklogReviewPanel\`, \`BacklogHealthPanel\`, \`AttentionPanel\`.\n`;
+    md += `- Outros: \`Header\`, \`ApiKeyModal\` (Configurações, chave e backup JSON), \`ExampleResultNotice\`, \`NoticeToast\`, \`LiveSessionsManager\`, \`AppEmptyState\`.\n\n`;
+    md += `### 3.5 Modelo de dados e conteúdo estático\n\n`;
+    md += `- \`src/types/discovery.ts\` (673 linhas): todo o modelo — \`DiscoveryProject\`, \`MeetingSession\`, \`Epic\` → \`Feature\` → \`UserStory\` → \`TechnicalTask\`, \`PRDDocument\`, \`DecisionLogEntry\`, \`BacklogMeta\` (origem, validação, \`sliceOf\`, histórico).\n`;
+    md += `- \`src/data/agileKnowledgeData.ts\`: conteúdo estático do Acervo de Métodos Ágeis.\n\n`;
+
+    md += `## 4. Dados: o que fica onde\n\n`;
+    md += `- **localStorage** (prefixo \`discovery_done_*_v1\`): \`discovery_done_projects_v1\` (projetos), \`discovery_done_active_project_id_v1\` (projeto ativo), \`discovery_done_ai_provider_v1\` (provedor de IA), \`discovery_done_openai_api_key_v1\` e \`discovery_done_gemini_api_key_v1\` (chaves, em texto claro), \`discovery_done_openai_model_v1\` e \`discovery_done_gemini_model_v1\` (modelos).\n`;
+    md += `- **IndexedDB** (\`discovery_done_indexed_db\`, store \`projects_store\`): espelho só dos projetos; \`restoreFromIndexedDb\` recupera se o localStorage esvaziar; em estouro de cota, a leitura usa a cópia em memória. As chaves de IA não vão para o IndexedDB.\n`;
+    md += `- **Deste projeto:** ${project.sessions.length} sessões, ${project.epics.length} épicos, ${features.length} features, ${stories.length} histórias, ${tasks.length} tasks, ${project.okrs.length} OKRs, ${(project.notes ?? []).length} notas, ${project.decisionLog.length} decisões, ${(project.stakeholders ?? []).length} stakeholders, ${(project.scheduledMeetings ?? []).length} reuniões agendadas, discovery de automação: ${project.automationDiscovery ? 'presente' : 'ausente'}.\n`;
+    md += `- Nada sai do navegador exceto as chamadas de IA e as fontes do Google (detalhes em \`security.md\`).\n\n`;
+
+    md += `## 5. Fluxos de dados\n\n`;
+    md += `- Serviços puros ou com \`projectId\` + \`updateProject\`; nunca mutam objetos no lugar; ids via \`services/ids.ts\` (\`newId\`).\n`;
+    md += `- Sem seed: instalação nova tem zero projetos e \`getActiveProject()\` pode retornar \`null\`; o app renderiza um shell de estado vazio.\n\n`;
+
+    md += `## 6. Não informado\n\n`;
+    md += `- Ambientes de deploy, URLs de produção, CI/CD, SLA, disponibilidade, limites de taxa dos provedores de IA, número de usuários, volume de dados suportado e benchmarks de performance: Não informado — o repositório não define deploy nem pipeline, e não há telemetria no app.\n`;
+
+    return md;
+  },
+
+  /**
+   * O que o app faz e não faz com os dados e com a chave de IA — apurado no código em 10/12/2026
+   * (`storageService`, `ApiKeyModal`, `aiClient`, `openAiClient`, `geminiClient`, `knowledgeService`,
+   * `realtimeTranscriptionService`, `index.html`; E1.1 no `BACKLOG.md`). A seção 4 reflete o navegador
+   * no momento da geração (provedor e se há chave configurada); a chave nunca é exibida.
+   */
+  exportToSecurity(source: DiscoveryProject, options?: ExportOptions): string {
+    const project = withoutInvalidated(source, options);
+    const provider = storageService.getAiProvider();
+    const providerLabel = provider === 'gemini' ? 'Google Gemini' : 'OpenAI';
+    const keyConfigured = storageService.getApiKey().trim() !== '';
+
+    let md = `# SECURITY.md — Segurança e Privacidade\n\n`;
+    md += `> **Projeto:** ${project.name} | **Gerado em:** ${new Date().toISOString()}\n`;
+    md += `> O que o app faz e não faz com os dados do projeto e com a chave de IA. Tudo abaixo foi apurado no código em 10/12/2026.\n\n`;
+
+    md += `## 1. O que o app faz\n\n`;
+    md += `- App 100% client-side, sem backend próprio e sem servidor: nenhum dado do projeto sai do navegador, exceto as chamadas listadas na seção 2.\n`;
+    md += `- Sem contas de usuário, sem login e sem colaboração em tempo real: quem abre o navegador vê os projetos que estão nele.\n`;
+    md += `- Os dados do projeto ficam no navegador: \`localStorage\` (chave \`discovery_done_projects_v1\`) com espelho em IndexedDB (\`discovery_done_indexed_db\`, store \`projects_store\`) no mesmo navegador.\n`;
+    md += `- A chave de IA fica guardada no navegador, em texto claro, no \`localStorage\`: \`discovery_done_openai_api_key_v1\` (OpenAI) e \`discovery_done_gemini_api_key_v1\` (Gemini). Configurações (\`ApiKeyModal.tsx\`) avisa: "A chave fica salva em texto no localStorage deste navegador e é enviada apenas à OpenAI. Não use em computadores compartilhados. Sem chave, o app usa a análise offline." — o campo do Gemini não traz o mesmo aviso.\n`;
+    md += `- Backup JSON manual em Configurações (exportar/importar): o backup contém só o projeto — a chave não vai no backup.\n`;
+    md += `- Sem telemetria: o código não faz nenhuma chamada de analytics; as únicas saídas de rede são as da seção 2.\n\n`;
+
+    md += `## 2. Para onde os dados saem do navegador\n\n`;
+    md += `- Com chave OpenAI: \`api.openai.com\` — \`/v1/chat/completions\` (análise e agentes), \`/v1/audio/transcriptions\` (Whisper), \`/v1/embeddings\` (busca semântica), \`/v1/realtime/transcription_sessions\` e \`/v1/realtime\` (transcrição em tempo real). A chave vai no cabeçalho \`Authorization\` dessas chamadas.\n`;
+    md += `- Com chave Gemini: \`generativelanguage.googleapis.com\` — \`/v1beta/models/{modelo}:generateContent\`.\n`;
+    md += `- Sem chave, nenhuma chamada de IA é feita: análise offline por regras locais.\n`;
+    md += `- Fontes do Google Fonts (\`fonts.googleapis.com\`, \`fonts.gstatic.com\`, em \`index.html\`): carregadas ao abrir o app, sem chave e sem dados do projeto.\n`;
+    md += `- Crawler de GitHub (tela Agentes & Git): só quando o usuário pede um repositório; lê repositórios públicos.\n`;
+    md += `- Transcrição por voz (Web Speech API): processada pelo navegador (Chrome/Edge); não passa por servidor do app.\n\n`;
+
+    md += `## 3. O que o app não faz\n\n`;
+    md += `- Não criptografa a chave nem os dados em repouso.\n`;
+    md += `- Não há expiração nem rotação automática da chave, e nada lembra o usuário de trocá-la.\n`;
+    md += `- Não há sincronização entre navegadores ou dispositivos.\n`;
+    md += `- Não há backup automático: o espelho IndexedDB protege contra o \`localStorage\` esvaziar, não contra perder o navegador.\n`;
+    md += `- Não há controle de acesso: não há senha, perfis nem registro de quem acessou o quê.\n\n`;
+
+    md += `## 4. Chave de IA neste navegador (no momento da geração)\n\n`;
+    md += `- Provedor: ${providerLabel}\n`;
+    md += `- Chave configurada: ${keyConfigured ? 'sim' : 'não configurada'} (a chave nunca é exibida neste documento)\n\n`;
+
+    md += `## 5. Ressalva: chave antiga exposta (E1.1 — pendente)\n\n`;
+    md += `- Uma chave real da OpenAI esteve no código e pode ter estado no \`dist/\`. Ela foi removida do código antes do primeiro commit e não há chave real em \`src/\` nem em \`dist/\` — mas **revogar a chave antiga no painel da OpenAI segue pendente e só o dono do projeto pode fazê-la** (\`BACKLOG.md\`, E1.1). Enquanto não for revogada, qualquer pessoa que a tenha visto pode usá-la na conta do dono do projeto.\n\n`;
+
+    md += `## 6. Recomendações\n\n`;
+    md += `- Revogar a chave antiga (E1.1) no painel da OpenAI e monitorar o uso.\n`;
+    md += `- Não usar o app com chave em computador compartilhado.\n`;
+    md += `- Trocar a chave periodicamente.\n`;
+    md += `- Exportar o backup JSON com regularidade e guardá-lo fora do navegador.\n`;
+
+    return md;
   },
 
   downloadFile(content: string, filename: string, mimeType: string) {

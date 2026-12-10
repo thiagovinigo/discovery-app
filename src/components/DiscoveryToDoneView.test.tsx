@@ -151,16 +151,30 @@ describe('DiscoveryToDoneView: cabeçalho e guias', () => {
   it('o botão de gerar chama o callback e fica desabilitado enquanto gera', () => {
     const { props } = renderView();
 
-    fireEvent.click(screen.getByRole('button', { name: /Gerar \/ Refinar Backlog com IA/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Gerar propostas para o backlog/ }));
     expect(props.onGenerateBacklogWithAI).toHaveBeenCalledTimes(1);
 
     cleanup();
     renderView({ isGenerating: true });
-    expect(screen.getByRole('button', { name: /IA Estruturando Backlog/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Gerando propostas/ })).toBeDisabled();
+  });
+
+  it('o guia de 3 caminhos só aparece quando o backlog está vazio', () => {
+    renderView({ epics: [], okrs: [] });
+
+    expect(screen.getByText(/Como Iniciar e Alimentar o Backlog/)).toBeTruthy();
+  });
+
+  it('com épicos no backlog, o guia some: o cabeçalho é o caminho único', () => {
+    renderView();
+
+    expect(screen.queryByText(/Como Iniciar e Alimentar o Backlog/)).toBeNull();
+    expect(screen.queryByText(/Caminho 1: Das Gravações com IA/)).toBeNull();
+    expect(screen.getByRole('button', { name: /Gerar propostas para o backlog/ })).toBeTruthy();
   });
 
   it('o guia mostra os três caminhos e o botão de gravações navega para a sala ao vivo', () => {
-    const { props } = renderView();
+    const { props } = renderView({ epics: [], okrs: [] });
 
     expect(screen.getByText(/Como Iniciar e Alimentar o Backlog/)).toBeTruthy();
     expect(screen.getByText(/Caminho 1: Das Gravações com IA/)).toBeTruthy();
@@ -172,8 +186,8 @@ describe('DiscoveryToDoneView: cabeçalho e guias', () => {
   });
 
   it('o botão Explorar Épicos do guia mostra a contagem de épicos', () => {
-    renderView();
-    expect(screen.getByRole('button', { name: /Explorar Épicos \(1\)/ })).toBeTruthy();
+    renderView({ epics: [], okrs: [] });
+    expect(screen.getByRole('button', { name: /Explorar Épicos \(0\)/ })).toBeTruthy();
   });
 });
 
@@ -205,6 +219,83 @@ describe('DiscoveryToDoneView: abas de épicos e OKRs', () => {
     expect(screen.getByText(/Nenhum Épico estruturado ainda/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /OKRs & OBIs de Negócio \(0\)/ }));
     expect(screen.getByText(/Nenhum OKR definido/)).toBeTruthy();
+  });
+});
+
+describe('DiscoveryToDoneView: kanban (Fase 3)', () => {
+  it('a lista é a visualização padrão e o toggle muda para o kanban', () => {
+    renderView();
+
+    expect(screen.getByRole('button', { name: 'Lista' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('region', { name: /Coluna A fazer/ })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Kanban' }));
+
+    expect(screen.getByRole('button', { name: 'Kanban' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('region', { name: /Coluna A fazer/ })).toBeTruthy();
+    expect(screen.getByRole('region', { name: /Coluna Em andamento/ })).toBeTruthy();
+    expect(screen.getByRole('region', { name: /Coluna Concluído/ })).toBeTruthy();
+  });
+
+  it('o kanban mostra as mesmas histórias, agrupadas pelo status derivado das tasks', () => {
+    renderView();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Kanban' }));
+
+    // A história do fixture tem uma task concluída e uma a fazer → "Em andamento".
+    const progress = screen.getByRole('region', { name: /Coluna Em andamento/ });
+    expect(progress.textContent).toContain('Conciliar extrato automaticamente');
+    expect(screen.getByRole('region', { name: /Coluna A fazer/ }).textContent).not.toContain('Conciliar extrato automaticamente');
+  });
+
+  it('voltar para Lista mostra os épicos de novo', () => {
+    renderView();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Kanban' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Lista' }));
+
+    expect(screen.getByText('Conciliação Inteligente')).toBeTruthy();
+    expect(screen.queryByRole('region', { name: /Coluna A fazer/ })).toBeNull();
+  });
+
+  it('o toggle de visualização não aparece na aba de OKRs', () => {
+    renderView();
+
+    fireEvent.click(screen.getByRole('button', { name: /OKRs & OBIs de Negócio/ }));
+
+    expect(screen.queryByRole('button', { name: 'Kanban' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Lista' })).toBeNull();
+  });
+
+  it('o cartão expandido no kanban mostra a seção de refinamento', () => {
+    renderView();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Kanban' }));
+    fireEvent.click(screen.getByText(/Conciliar extrato automaticamente/));
+
+    expect(screen.getByText(/Refinamento \(3Ws \+ Gherkin \+ testes\)/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Refinar história' })).toBeTruthy();
+  });
+
+  it('refinar e aplicar no kanban chama onApplyRefinement com o refinamento local', async () => {
+    localStorage.clear();
+    const onApplyRefinement = vi.fn();
+    renderView({ onApplyRefinement });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Kanban' }));
+    fireEvent.click(screen.getByText(/Conciliar extrato automaticamente/));
+    fireEvent.click(screen.getByRole('button', { name: 'Refinar história' }));
+
+    expect(await screen.findByText('Proposta de refinamento')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Aplicar refinamento' }));
+
+    expect(onApplyRefinement).toHaveBeenCalledTimes(1);
+    const [epicId, featId, storyId, refinement] = onApplyRefinement.mock.calls[0] as unknown as [string, string, string, { source: string; threeWs: { who: string } }];
+    expect(epicId).toBe('epic-1');
+    expect(featId).toBe('feat-1');
+    expect(storyId).toBe('story-1');
+    expect(refinement.source).toBe('local');
+    expect(refinement.threeWs.who).toBe('analista financeiro');
   });
 });
 
@@ -385,7 +476,7 @@ describe('DiscoveryToDoneView: atalhos para as casas canônicas (E6.2)', () => {
   });
 
   it('o botão Gerar SPEC & PRD do guia navega para a documentação', () => {
-    const { props } = renderView();
+    const { props } = renderView({ epics: [], okrs: [] });
 
     fireEvent.click(screen.getByRole('button', { name: /Gerar SPEC & PRD/ }));
 
@@ -393,7 +484,7 @@ describe('DiscoveryToDoneView: atalhos para as casas canônicas (E6.2)', () => {
   });
 
   it('o botão Ir para o Fatiador do guia navega para o refine', () => {
-    const { props } = renderView();
+    const { props } = renderView({ epics: [], okrs: [] });
 
     fireEvent.click(screen.getByRole('button', { name: /Ir para o Fatiador \(SPIDR\)/ }));
 

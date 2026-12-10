@@ -5,6 +5,8 @@ import { changeWithSnapshot, lastSnapshot, undoLast } from '../services/backlogH
 import { applyEvidence, suggestEvidence } from '../services/evidenceService';
 import type { EvidenceSuggestion } from '../services/evidenceService';
 import { sliceStory } from '../services/slicingService';
+import { applyStoryRefinement } from '../services/storyRefinementService';
+import type { StoryRefinement } from '../types/discovery';
 import type { StorySlicePart } from '../services/slicingService';
 import type { PendingReview } from './pendingReviewStore';
 import type { ChecklistItem, DiscoveryProject, MeetingSession, PRDDocument, UserStory } from '../types/discovery';
@@ -279,6 +281,36 @@ export function createBacklogActions(deps: BacklogActionsDeps) {
     }
   };
 
+  /**
+   * Aplica um refinamento aceito pelo PO (Fase 3): grava o `refinement` na história e acrescenta
+   * os critérios propostos que ainda não existem. Passa por `changeWithSnapshot`, então pode ser
+   * desfeito no painel de saúde do backlog, como as outras mudanças grandes.
+   */
+  const handleApplyStoryRefinement = (
+    epicId: string,
+    featId: string,
+    storyId: string,
+    refinement: StoryRefinement
+  ) => {
+    const story = project.epics
+      .find(e => e.id === epicId)
+      ?.features.find(f => f.id === featId)
+      ?.userStories.find(s => s.id === storyId);
+    if (!story) return;
+    const at = new Date().toISOString();
+    try {
+      update(project.id, p =>
+        changeWithSnapshot(p, `Aplicou refinamento em "${story.title}"`, at, q => ({
+          ...q,
+          epics: applyStoryRefinement(q.epics, storyId, refinement, { at, sessionId: session?.id })
+        }))
+      );
+      showNotice('success', `Refinamento aplicado em "${story.title}". ${UNDO_HINT}`);
+    } catch (e: unknown) {
+      showNotice('error', e instanceof Error ? e.message : 'Não foi possível aplicar o refinamento.');
+    }
+  };
+
   return {
     handleSliceStory,
     handleMergeDuplicate,
@@ -289,6 +321,7 @@ export function createBacklogActions(deps: BacklogActionsDeps) {
     handleApplyReview,
     handleToggleStoryChecklist,
     handleUpdateTaskStatus,
+    handleApplyStoryRefinement,
     handleGenerateBacklogWithAI
   };
 }

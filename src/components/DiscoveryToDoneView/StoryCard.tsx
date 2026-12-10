@@ -1,5 +1,5 @@
 import React from 'react';
-import type { ChecklistItem, Feature, UserStory } from '../../types/discovery';
+import type { ChecklistItem, DiscoveryProject, Feature, StoryRefinement, UserStory } from '../../types/discovery';
 import {
   ChevronDown,
   ChevronRight,
@@ -18,6 +18,8 @@ interface StoryCardProps {
   onToggle: () => void;
   copied: boolean;
   onCopy: (story: UserStory) => void;
+  project?: DiscoveryProject;
+  onApplyRefinement?: (epicId: string, featId: string, storyId: string, refinement: StoryRefinement) => void;
   checklists: { dor: ChecklistItem[]; dod: ChecklistItem[] };
   onToggleChecklist: (epicId: string, featId: string, storyId: string, type: 'dor' | 'dod', itemId: string) => void;
   onUpdateTaskStatus: (epicId: string, featId: string, storyId: string, taskId: string, newStatus: 'todo' | 'in_progress' | 'done') => void;
@@ -32,6 +34,8 @@ export const StoryCard: React.FC<StoryCardProps> = ({
   onToggle,
   copied,
   onCopy,
+  project,
+  onApplyRefinement,
   checklists,
   onToggleChecklist,
   onUpdateTaskStatus,
@@ -92,6 +96,8 @@ export const StoryCard: React.FC<StoryCardProps> = ({
           story={story}
           epicId={epicId}
           featureId={feature.id}
+          project={project}
+          onApplyRefinement={onApplyRefinement}
           checklists={checklists}
           onToggleChecklist={onToggleChecklist}
           onUpdateTaskStatus={onUpdateTaskStatus}

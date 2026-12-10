@@ -229,7 +229,7 @@ Para cada fatia gerada, forneça estritamente no padrão:
               </label>
               <textarea
                 rows={3}
-                placeholder="Ex: Como lojista, quero conciliar automaticamente todas as vendas de adquirentes e receber alertas de inconsistências..."
+                placeholder="Ex: Como cliente, quero ver o status do meu pedido, para acompanhar a entrega sem ligar para o suporte..."
                 value={customStoryText}
                 onChange={e => setCustomStoryText(e.target.value)}
                 style={{

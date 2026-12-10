@@ -68,11 +68,11 @@ describe('MinutesPanel', () => {
     await waitFor(() => expect(screen.getByText(/Copiado/)).toBeTruthy());
   });
 
-  it('"Gerar backlog desta reunião" aparece quando há ata e chama o callback', () => {
+  it('"Gerar propostas para o backlog" aparece quando há ata e chama o callback', () => {
     const onGenerateBacklog = vi.fn();
     render(<MinutesPanel session={session(MINUTES)} onGenerate={vi.fn()} onGenerateBacklog={onGenerateBacklog} />);
 
-    fireEvent.click(screen.getByRole('button', { name: /Gerar backlog desta reunião/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Gerar propostas para o backlog/ }));
 
     expect(onGenerateBacklog).toHaveBeenCalled();
   });

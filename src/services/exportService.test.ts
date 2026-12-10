@@ -438,3 +438,249 @@ describe('exportService.exportToPRD e exportToAISpec', () => {
     }
   });
 });
+
+/** História mínima com os campos que o qa.md consolida, para testar o que falta sem depender do exemplo. */
+function storyFixture(overrides: Partial<UserStory> = {}): UserStory {
+  return {
+    id: 's-qa', featureId: 'f-qa', title: 'Exportar relatório', asA: 'analista', iWantTo: 'exportar o relatório', soThat: 'eu compartilhe os números',
+    acceptanceCriteria: [{ id: 'ac-qa', scenario: 'Exporta em CSV', given: 'há dados no período', when: 'eu clico em exportar', then: 'o arquivo CSV é baixado' }],
+    tasks: [], ...overrides
+  };
+}
+
+function projectWithStory(story: UserStory): DiscoveryProject {
+  return {
+    ...project,
+    epics: [{ id: 'e-qa', title: 'Épico QA', objective: 'o', businessValue: 'v', status: 'discovery', features: [{ id: 'f-qa', epicId: 'e-qa', title: 'Feature QA', description: 'd', valueProposition: 'v', effort: 'S', userStories: [story] }] }]
+  };
+}
+
+describe('exportService.exportToQA (Fase 4)', () => {
+  it('consolida os cenários Gherkin de todas as histórias, com 3Ws e cobertura', () => {
+    const qa = exportService.exportToQA(project);
+
+    expect(qa).toContain('# QA.md');
+    expect(qa).toContain('Upload e Parsing automático de arquivos de adquirentes');
+    expect(qa).toContain('Cenário: Upload com sucesso de extrato reconhecido');
+    expect(qa).toContain('Cenário: Divergência abaixo da tolerância aprovada');
+    expect(qa).toContain('Quem: Analista de Operações Financeiras');
+    expect(qa).toContain('O quê: fazer upload direto de arquivos de extrato ou conectar via API');
+    expect(qa).toContain('Por quê: o sistema identifique o layout e processe os dados sem intervenção manual');
+    expect(qa).toContain('Histórias: 2');
+    expect(qa).toContain('Cenários Gherkin: 3');
+  });
+
+  it('história sem critérios sai como "Não informado", sem inventar cenário', () => {
+    const qa = exportService.exportToQA(projectWithStory(storyFixture({ asA: '', iWantTo: '', soThat: '', acceptanceCriteria: [] })));
+
+    expect(qa).toContain('Exportar relatório');
+    expect(qa).toContain('Quem: Não informado.');
+    expect(qa).toContain('O quê: Não informado.');
+    expect(qa).toContain('Por quê: Não informado.');
+    expect(qa).toContain('Critérios de aceite: Não informado.');
+    expect(qa).not.toContain('Cenário:');
+  });
+
+  it('cenário com Dado/Quando/Então faltando é marcado como incompleto, sem completar o texto', () => {
+    const qa = exportService.exportToQA(projectWithStory(storyFixture({
+      acceptanceCriteria: [{ id: 'ac-1', scenario: 'Sem quando e sem então', given: 'há dados', when: '', then: '' }]
+    })));
+
+    expect(qa).toContain('Cenário: Sem quando e sem então');
+    expect(qa).toContain('incompleto');
+    expect(qa).toContain('incompletos: 1');
+  });
+
+  it('3Ws refinado (Fase 3) tem preferência sobre os campos crus da história', () => {
+    const qa = exportService.exportToQA(projectWithStory(storyFixture({
+      refinement: {
+        threeWs: { who: 'gerente de loja', what: 'exportar o relatório em PDF', why: 'enviar ao contador' },
+        acceptanceCriteria: [],
+        testScenarios: [],
+        source: 'local',
+        refinedAt: '2026-12-10T10:00:00.000Z'
+      }
+    })));
+
+    expect(qa).toContain('Quem: gerente de loja');
+    expect(qa).toContain('O quê: exportar o relatório em PDF');
+    expect(qa).toContain('Por quê: enviar ao contador');
+    expect(qa).toContain('*(refinado)*');
+    expect(qa).not.toContain('Quem: analista');
+  });
+
+  it('campo refinado vazio volta ao campo cru, sem apagar dado real', () => {
+    const qa = exportService.exportToQA(projectWithStory(storyFixture({
+      refinement: {
+        threeWs: { who: '', what: 'exportar o relatório em PDF', why: '' },
+        acceptanceCriteria: [],
+        testScenarios: [],
+        source: 'ai',
+        refinedAt: '2026-12-10T10:00:00.000Z'
+      }
+    })));
+
+    expect(qa).toContain('Quem: analista');
+    expect(qa).toContain('O quê: exportar o relatório em PDF');
+    expect(qa).toContain('Por quê: eu compartilhe os números');
+  });
+
+  it('sem refinamento, o qa.md usa os campos crus como antes', () => {
+    const qa = exportService.exportToQA(projectWithStory(storyFixture()));
+
+    expect(qa).toContain('Quem: analista');
+    expect(qa).not.toContain('*(refinado)*');
+  });
+
+  it('traz a rastreabilidade da história (validação, evidência, origem, fatiamento)', () => {
+    const qa = exportService.exportToQA(projectWithStory(storyFixture({
+      ...validatedMeta, sliceOf: 's0', origin: { author: 'ai', createdAt: '2026-01-01T10:00:00.000Z' },
+      changes: [{ at: '2026-01-01T10:00:00.000Z', summary: 'Fatiada de "Original"' }]
+    })));
+
+    expect(qa).toContain('Validação: validado');
+    expect(qa).toContain('Preciso disso toda semana');
+    expect(qa).toContain('Origem: IA');
+    expect(qa).toContain('Fatiado: Fatiada de "Original"');
+  });
+
+  it('lista as tasks de QA da história e avisa quando não há nenhuma', () => {
+    const comQa = exportService.exportToQA(projectWithStory(storyFixture({
+      tasks: [{ id: 't-qa', title: 'Testar exportação com arquivo grande', type: 'qa', status: 'todo', estimatedHours: 2 }]
+    })));
+    const semQa = exportService.exportToQA(projectWithStory(storyFixture()));
+
+    expect(comQa).toContain('Testar exportação com arquivo grande');
+    expect(semQa).toContain('Nenhuma task de QA registrada.');
+  });
+
+  it('resume DoR e DoD da história a partir dos checklists reais', () => {
+    const qa = exportService.exportToQA(projectWithStory(storyFixture({
+      dorChecklist: [{ id: 'd1', label: 'Mockup aprovado', checked: true }],
+      dodChecklist: [{ id: 'd2', label: 'Testes passando', checked: false }]
+    })));
+
+    expect(qa).toContain('Mockup aprovado');
+    expect(qa).toContain('Testes passando');
+  });
+
+  it('história invalidada fica fora por padrão e volta com a opção de incluir invalidados', () => {
+    const p = projectWithStory(storyFixture(invalidatedMeta));
+
+    expect(exportService.exportToQA(p)).not.toContain('Exportar relatório');
+    expect(exportService.exportToQA(p, { includeInvalidated: true })).toContain('Exportar relatório');
+  });
+
+  it('projeto sem histórias diz que não há nada e não inventa cenário', () => {
+    localStorage.clear();
+    const id = storageService.createNewProject('Meu produto', 'Uma ideia nova').id;
+    const blank = storageService.getAllProjects().find(p => p.id === id)!;
+    const qa = exportService.exportToQA(blank);
+
+    expect(qa).toContain('Nenhuma história no backlog ainda.');
+    expect(qa).toContain('Histórias: 0');
+    expect(qa).not.toContain('Cenário:');
+    for (const fixed of FIXED_FICTION) expect(qa.toLowerCase()).not.toContain(fixed.toLowerCase());
+  });
+});
+
+describe('exportService.exportToArq (Fase 4)', () => {
+  it('descreve a stack real do projeto a partir do package.json', () => {
+    const arq = exportService.exportToArq(project);
+
+    expect(arq).toContain('# ARQ.md');
+    expect(arq).toContain('React 19');
+    expect(arq).toContain('Vite');
+    expect(arq).toContain('TypeScript');
+    expect(arq).toContain('sem backend');
+  });
+
+  it('lista os módulos principais a partir do código real', () => {
+    const arq = exportService.exportToArq(project);
+
+    for (const module of ['exportService', 'storageService', 'useProjects', 'App.tsx', 'types/discovery.ts', 'sessionService', 'backlogProposals', 'aiClient']) {
+      expect(arq).toContain(module);
+    }
+  });
+
+  it('diz onde os dados ficam, com as chaves reais do localStorage', () => {
+    const arq = exportService.exportToArq(project);
+
+    expect(arq).toContain('discovery_done_projects_v1');
+    expect(arq).toContain('discovery_done_openai_api_key_v1');
+    expect(arq).toContain('discovery_done_indexed_db');
+    expect(arq).toContain(project.name);
+  });
+
+  it('o que não foi apurado no código sai como "Não informado"', () => {
+    const arq = exportService.exportToArq(project);
+
+    expect(arq).toContain('Não informado');
+    expect(arq).toContain('CI/CD');
+  });
+
+  it('projeto em branco não carrega conteúdo fixo do exemplo antigo', () => {
+    localStorage.clear();
+    const id = storageService.createNewProject('Meu produto', 'Uma ideia nova').id;
+    const blank = storageService.getAllProjects().find(p => p.id === id)!;
+    const arq = exportService.exportToArq(blank);
+
+    for (const fixed of FIXED_FICTION) expect(arq.toLowerCase()).not.toContain(fixed.toLowerCase());
+  });
+});
+
+describe('exportService.exportToSecurity (Fase 4)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  function blankProject(): DiscoveryProject {
+    const id = storageService.createNewProject('Meu produto', 'Uma ideia nova').id;
+    return storageService.getAllProjects().find(p => p.id === id)!;
+  }
+
+  it('diz o que o app faz e não faz com a chave, sem backend e sem sync', () => {
+    const security = exportService.exportToSecurity(blankProject());
+
+    expect(security).toContain('# SECURITY.md');
+    expect(security).toContain('texto claro');
+    expect(security).toContain('localStorage');
+    expect(security).toContain('discovery_done_openai_api_key_v1');
+    expect(security).toContain('sem backend');
+    expect(security).toContain('backup JSON');
+    expect(security).toContain('Não há sincronização');
+  });
+
+  it('lista para onde a chave é enviada (só o provedor escolhido)', () => {
+    const security = exportService.exportToSecurity(blankProject());
+
+    expect(security).toContain('api.openai.com');
+    expect(security).toContain('generativelanguage.googleapis.com');
+  });
+
+  it('traz a ressalva explícita de que revogar a chave antiga (E1.1) segue pendente, como ação do usuário', () => {
+    const security = exportService.exportToSecurity(blankProject());
+
+    expect(security).toContain('E1.1');
+    expect(security).toContain('revogar a chave antiga');
+    expect(security).toContain('só o dono do projeto');
+    expect(security).toContain('pendente');
+  });
+
+  it('sem chave configurada, diz que não há chave; com chave, diz que há — sem nunca exibir a chave', () => {
+    const semChave = exportService.exportToSecurity(blankProject());
+    expect(semChave).toContain('não configurada');
+
+    localStorage.setItem('discovery_done_openai_api_key_v1', 'sk-teste-falsa');
+    const comChave = exportService.exportToSecurity(blankProject());
+
+    expect(comChave).toContain('configurada');
+    expect(comChave).not.toContain('sk-teste-falsa');
+  });
+
+  it('projeto em branco não carrega conteúdo fixo do exemplo antigo', () => {
+    const security = exportService.exportToSecurity(blankProject());
+
+    for (const fixed of FIXED_FICTION) expect(security.toLowerCase()).not.toContain(fixed.toLowerCase());
+  });
+});

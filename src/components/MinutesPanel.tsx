@@ -296,7 +296,7 @@ export const MinutesPanel: React.FC<MinutesPanelProps> = ({
 
           {onGenerateBacklog && (
             <button className="btn btn-primary" style={{ marginTop: '14px', alignSelf: 'flex-start', gap: '6px' }} disabled={isGeneratingBacklog} onClick={onGenerateBacklog}>
-              <Sparkles size={14} /> {isGeneratingBacklog ? 'Gerando backlog...' : 'Gerar backlog desta reunião'}
+              <Sparkles size={14} /> {isGeneratingBacklog ? 'Gerando propostas…' : 'Gerar propostas para o backlog'}
             </button>
           )}
         </>

@@ -75,7 +75,7 @@ export const AgentPanel: React.FC<AgentPanelProps> = ({ scope, title, project, s
         type="text"
         value={extra}
         onChange={e => setExtra(e.target.value)}
-        placeholder="Instrução extra opcional (ex.: foque no módulo de conciliação)"
+        placeholder="Instrução extra opcional (ex.: foque no fluxo de cadastro)"
         style={{
           width: '100%',
           padding: '8px 12px',

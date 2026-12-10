@@ -131,7 +131,7 @@ describe('RefineView: fatiador vertical (casa do SPIDR)', () => {
     runMock.mockResolvedValue({ text: 'ok' });
     renderView();
 
-    fireEvent.change(screen.getByPlaceholderText(/Como lojista, quero conciliar/), {
+    fireEvent.change(screen.getByPlaceholderText(/Como cliente, quero ver o status/), {
       target: { value: 'Como lojista, quero ver meu repasse' },
     });
     fireEvent.click(screen.getByRole('button', { name: /Fatiar em Histórias INVEST Menores/ }));

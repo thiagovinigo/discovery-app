@@ -171,3 +171,72 @@ describe('ProjectDocumentationView: SPEC.md é a casa da exportação de SPEC', 
     );
   });
 });
+
+describe('ProjectDocumentationView: aba padrão é o PRD (Fase 1)', () => {
+  it('abre no PRD Vivo, não no resumo da reunião', () => {
+    renderView();
+
+    expect(screen.getByText('Problema Central Validado')).toBeTruthy();
+    expect(screen.getByText('Fechamento manual demora demais')).toBeTruthy();
+    expect(screen.queryByText(/Nenhuma sessão de reunião ativa no momento/)).toBeNull();
+  });
+
+  it('o resumo da reunião continua existindo como aba', () => {
+    renderView();
+
+    fireEvent.click(screen.getByRole('button', { name: /Resumo da Reunião/ }));
+
+    expect(screen.getByText(/Nenhuma sessão de reunião ativa no momento/)).toBeTruthy();
+  });
+});
+
+describe('ProjectDocumentationView: QA.md, arq.md e security.md (Fase 4)', () => {
+  it.each([
+    ['QA.md', '# QA.md', 'Baixar qa.md', 'Copiar QA.md'],
+    ['arq.md', '# ARQ.md', 'Baixar arq.md', 'Copiar arq.md'],
+    ['security.md', '# SECURITY.md', 'Baixar security.md', 'Copiar security.md'],
+  ] as const)('a aba %s mostra o preview gerado a partir do projeto e oferece baixar e copiar', (tab, heading, downloadLabel, copyLabel) => {
+    renderView();
+
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${tab}$`) }));
+
+    expect(document.querySelector('pre')?.textContent).toContain(heading);
+    expect(document.querySelector('pre')?.textContent).toContain('Projeto Teste');
+    expect(screen.getByRole('button', { name: downloadLabel })).toBeTruthy();
+    expect(screen.getByRole('button', { name: copyLabel })).toBeTruthy();
+  });
+
+  it('a aba QA.md consolida o critério Gherkin da história do projeto', () => {
+    renderView();
+
+    fireEvent.click(screen.getByRole('button', { name: /^QA.md$/ }));
+
+    expect(document.querySelector('pre')?.textContent).toContain('Cenário: Divergência de centavos');
+    expect(document.querySelector('pre')?.textContent).toContain('Conciliar extrato automaticamente');
+  });
+
+  it('baixar cada doc grava o arquivo com o nome certo', () => {
+    const downloadSpy = vi.spyOn(exportService, 'downloadFile').mockImplementation(() => {});
+    renderView();
+
+    for (const [tab, heading, filename] of [
+      ['QA.md', '# QA.md', 'qa.md'],
+      ['arq.md', '# ARQ.md', 'arq.md'],
+      ['security.md', '# SECURITY.md', 'security.md'],
+    ] as const) {
+      fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${tab}$`) }));
+      fireEvent.click(screen.getByRole('button', { name: `Baixar ${filename}` }));
+
+      expect(downloadSpy).toHaveBeenCalledWith(expect.stringContaining(heading), filename, 'text/markdown');
+    }
+  });
+
+  it('copiar o qa.md escreve o documento na área de transferência', () => {
+    renderView();
+    fireEvent.click(screen.getByRole('button', { name: /^QA.md$/ }));
+
+    fireEvent.click(screen.getByRole('button', { name: /Copiar QA.md/ }));
+
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining('# QA.md'));
+  });
+});

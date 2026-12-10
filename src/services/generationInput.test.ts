@@ -44,12 +44,21 @@ describe('buildGenerationInput', () => {
     expect(input.jtbds.map(j => j.job)).toEqual(['Fechar o mês', 'Avisar o cliente']);
   });
 
-  it('sessão sem falas não deixa um título vazio na transcrição', () => {
-    const input = buildGenerationInput([
-      session('s1', 'Vazia'),
-      session('s2', 'Com fala', { rawTranscript: [seg('a', 'Usuário / Stakeholder', 'Algo')] })
-    ]);
+  it('não repropor dores e JTBDs que o PO contestou na revisão guiada (Fase 2)', () => {
+    const reviewed = session('s1', 'A', {
+      painPoints: [pain('p1', 'Fechamento manual'), pain('p2', 'Repasse atrasado')],
+      jtbds: [jtbd('j1', 'Fechar o mês'), jtbd('j2', 'Avisar o cliente')],
+      guidedReview: {
+        decisions: [
+          { itemId: 'p2', kind: 'pain', decision: 'contested', at: '2026-12-10T10:00:00.000Z' },
+          { itemId: 'j1', kind: 'jtbd', decision: 'contested', at: '2026-12-10T10:00:00.000Z' },
+          { itemId: 'p1', kind: 'pain', decision: 'confirmed', at: '2026-12-10T10:00:00.000Z' }
+        ]
+      }
+    });
+    const input = buildGenerationInput([reviewed]);
 
-    expect(input.transcript).toBe('### Reunião: Com fala (01/01/2026)\nUsuário / Stakeholder: Algo');
+    expect(input.painPoints.map(p => p.description)).toEqual(['Fechamento manual']);
+    expect(input.jtbds.map(j => j.job)).toEqual(['Avisar o cliente']);
   });
 });

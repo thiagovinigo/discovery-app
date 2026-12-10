@@ -1,5 +1,5 @@
 import React from 'react';
-import type { ChecklistItem, Epic, UserStory } from '../../types/discovery';
+import type { ChecklistItem, DiscoveryProject, Epic, StoryRefinement, UserStory } from '../../types/discovery';
 import {
   ChevronDown,
   ChevronRight
@@ -8,12 +8,14 @@ import { FeatureCard } from './FeatureCard';
 
 interface EpicListProps {
   epics: Epic[];
+  project?: DiscoveryProject;
   expandedEpicId: string | null;
   onToggleEpic: (epicId: string) => void;
   expandedStoryId: string | null;
   onToggleStory: (storyId: string) => void;
   copiedStoryId: string | null;
   onCopyStory: (story: UserStory) => void;
+  onApplyRefinement?: (epicId: string, featId: string, storyId: string, refinement: StoryRefinement) => void;
   getStoryChecklists: (story: UserStory) => { dor: ChecklistItem[]; dod: ChecklistItem[] };
   onToggleChecklist: (epicId: string, featId: string, storyId: string, type: 'dor' | 'dod', itemId: string) => void;
   onUpdateTaskStatus: (epicId: string, featId: string, storyId: string, taskId: string, newStatus: 'todo' | 'in_progress' | 'done') => void;
@@ -22,12 +24,14 @@ interface EpicListProps {
 
 export const EpicList: React.FC<EpicListProps> = ({
   epics,
+  project,
   expandedEpicId,
   onToggleEpic,
   expandedStoryId,
   onToggleStory,
   copiedStoryId,
   onCopyStory,
+  onApplyRefinement,
   getStoryChecklists,
   onToggleChecklist,
   onUpdateTaskStatus,
@@ -89,6 +93,8 @@ export const EpicList: React.FC<EpicListProps> = ({
                       onToggleStory={onToggleStory}
                       copiedStoryId={copiedStoryId}
                       onCopyStory={onCopyStory}
+                      project={project}
+                      onApplyRefinement={onApplyRefinement}
                       getStoryChecklists={getStoryChecklists}
                       onToggleChecklist={onToggleChecklist}
                       onUpdateTaskStatus={onUpdateTaskStatus}

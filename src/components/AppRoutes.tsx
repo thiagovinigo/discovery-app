@@ -182,6 +182,7 @@ export const AppRoutes: React.FC<AppRoutesProps> = ({
     handleApplyReview,
     handleToggleStoryChecklist,
     handleUpdateTaskStatus,
+    handleApplyStoryRefinement,
     handleGenerateBacklogWithAI
   } = backlogActions;
 
@@ -377,6 +378,13 @@ export const AppRoutes: React.FC<AppRoutesProps> = ({
             onGenerateAIPrototype={handleGenerateAIPrototype}
             onGenerateMinutes={handleGenerateMinutes}
             onGenerateMinutesAI={handleGenerateMinutesAI}
+            pendingProposals={
+              pendingReview && (!pendingReview.sessionId || pendingReview.sessionId === currentSession?.id)
+                ? pendingReview.proposals
+                : []
+            }
+            onApplyReview={handleApplyReview}
+            onGoToBacklog={() => onNavigate('backlog')}
           />
         )}
 
@@ -453,6 +461,7 @@ export const AppRoutes: React.FC<AppRoutesProps> = ({
             isGenerating={isGeneratingBacklog}
             onUpdateTaskStatus={handleUpdateTaskStatus}
             onToggleChecklistItem={handleToggleStoryChecklist}
+            onApplyRefinement={handleApplyStoryRefinement}
             onNavigateToLiveRoom={() => onNavigate('live_room')}
             onNavigateToRefine={() => onNavigate('refine')}
             onNavigateToDocumentation={() => onNavigate('documentation')}

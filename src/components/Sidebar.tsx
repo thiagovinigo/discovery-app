@@ -12,7 +12,6 @@ import {
   Scissors,
   Sparkles,
   GitBranch,
-  ArrowLeft,
   CalendarClock,
   MessageCircle,
   NotebookPen,
@@ -87,7 +86,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       title: 'Análise',
       items: [
         { id: 'automation_discovery', label: 'Discovery IA & Automação', icon: <Workflow size={16} />, badge: '10 Abas', highlight: true },
-        { id: 'brain_dashboard', label: 'Segundo Cérebro (C.O.D.E.)', icon: <Brain size={16} /> }
+        { id: 'brain_dashboard', label: 'Segundo Cérebro', icon: <Brain size={16} /> }
       ]
     },
     {
@@ -119,45 +118,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <nav className="sidebar" aria-label="Navegação principal">
-      {/* Botão de Saída para Gestão de Projetos */}
+      {/* Faixa do projeto ativo. A saída para Gestão de Projetos vive só no cabeçalho
+          (`WorkspaceHeader`, botão "← Gestão de Projetos") — antes havia um segundo botão
+          "Sair" aqui, e no Modo Foco a lateral some e só o cabeçalho continua visível. */}
       <div style={{ padding: '4px 6px 10px 6px', borderBottom: '1px solid var(--border-subtle)', marginBottom: '10px' }}>
-        <button
-          id="sidebar-btn-back-projects"
-          onClick={() => onChange('projects')}
-          style={{
-            width: '100%',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            padding: '8px 12px',
-            borderRadius: '8px',
-            background: 'rgba(99, 102, 241, 0.12)',
-            border: '1px solid rgba(99, 102, 241, 0.3)',
-            color: '#a5b4fc',
-            fontSize: '0.78rem',
-            fontWeight: 700,
-            cursor: 'pointer',
-            transition: 'all 0.15s ease'
-          }}
-          onMouseEnter={(e) => {
-            e.currentTarget.style.background = 'rgba(99, 102, 241, 0.25)';
-            e.currentTarget.style.color = '#ffffff';
-          }}
-          onMouseLeave={(e) => {
-            e.currentTarget.style.background = 'rgba(99, 102, 241, 0.12)';
-            e.currentTarget.style.color = '#a5b4fc';
-          }}
-          title="Sair do projeto atual e voltar para Gestão de Projetos"
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <ArrowLeft size={14} />
-            <span>Gestão de Projetos</span>
-          </div>
-          <span style={{ fontSize: '0.65rem', padding: '1px 6px', borderRadius: '4px', background: 'rgba(255,255,255,0.08)' }}>Sair</span>
-        </button>
-
-        {/* Active Project Ribbon */}
-        <div style={{ marginTop: '10px', padding: '0 4px' }}>
+        <div style={{ marginTop: '6px', padding: '0 4px' }}>
           <div style={{ fontSize: '0.64rem', color: 'var(--accent-cyan)', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '2px' }}>
             Projeto Ativo:
           </div>

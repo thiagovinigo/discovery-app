@@ -20,9 +20,66 @@ import {
   Bot,
   Download,
   Copy,
-  FileCode
+  FileCode,
+  ListChecks
 } from 'lucide-react';
 import { exportService } from '../services/exportService';
+
+interface GeneratedDocTabProps {
+  icon: React.ReactNode;
+  title: string;
+  description: string;
+  content: string;
+  filename: string;
+  downloadLabel: string;
+  copyLabel: string;
+  accent: string;
+  copied: boolean;
+  onCopy: (text: string) => void;
+}
+
+/** Aba de documento gerado (qa.md, arq.md, security.md): mesmo padrão da aba SPEC — baixar, copiar e preview. */
+const GeneratedDocTab: React.FC<GeneratedDocTabProps> = ({
+  icon, title, description, content, filename, downloadLabel, copyLabel, accent, copied, onCopy
+}) => (
+  <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '16px', paddingRight: '6px' }}>
+    <div className="glass-card" style={{ padding: '18px', borderLeft: `4px solid ${accent}` }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px', flexWrap: 'wrap', gap: '10px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+          <div style={{ width: '32px', height: '32px', borderRadius: '8px', background: `${accent}33`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            {icon}
+          </div>
+          <div>
+            <h3 style={{ fontSize: '1.05rem', fontWeight: 800 }}>{title}</h3>
+            <p style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>{description}</p>
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          <button
+            onClick={() => exportService.downloadFile(content, filename, 'text/markdown')}
+            className="btn btn-secondary"
+            style={{ fontSize: '0.78rem', gap: '6px', border: `1px solid ${accent}66`, color: accent }}
+          >
+            <Download size={14} /> {downloadLabel}
+          </button>
+          <button
+            onClick={() => onCopy(content)}
+            className="btn btn-primary"
+            style={{ fontSize: '0.78rem', gap: '6px' }}
+          >
+            {copied ? <Check size={14} /> : <Copy size={14} />}
+            {copied ? 'Copiado!' : copyLabel}
+          </button>
+        </div>
+      </div>
+
+      <pre style={{ maxHeight: '420px', overflowY: 'auto', padding: '16px', background: 'rgba(0,0,0,0.6)', borderRadius: '8px', fontSize: '0.75rem', fontFamily: 'JetBrains Mono', color: '#e2e8f0', whiteSpace: 'pre-wrap', border: `1px solid ${accent}33` }}>
+        {content}
+      </pre>
+    </div>
+  </div>
+);
 
 interface ProjectDocumentationViewProps {
   project?: DiscoveryProject;
@@ -43,8 +100,25 @@ export const ProjectDocumentationView: React.FC<ProjectDocumentationViewProps> =
   personas = [],
   bugReports = []
 }) => {
-  const [activeTab, setActiveTab] = useState<'meeting_summary' | 'personas' | 'bugs' | 'prd' | 'ai_spec' | 'canvas' | 'decisions'>('meeting_summary');
+  // Aba padrão é o PRD: é o propósito da tela (o menu a chama de "PRD Vivo & SPEC.md").
+  // "Resumo da Reunião" continua existindo como aba — a decisão do E6.2 sobre removê-la é do PO.
+  const [activeTab, setActiveTab] = useState<'meeting_summary' | 'personas' | 'bugs' | 'prd' | 'ai_spec' | 'qa' | 'arq' | 'security' | 'canvas' | 'decisions'>('prd');
   const [copiedMsg, setCopiedMsg] = useState(false);
+
+  // Estilo único da aba ativa (antes cada aba tinha uma cor: índigo, rosa, ciano, verde, âmbar).
+  const tabButton = (active: boolean): React.CSSProperties => ({
+    padding: '6px 14px',
+    borderRadius: '8px',
+    fontSize: '0.82rem',
+    fontWeight: 700,
+    background: active ? 'var(--primary-light)' : 'transparent',
+    color: active ? '#a5b4fc' : 'var(--text-muted)',
+    border: active ? '1px solid rgba(99, 102, 241, 0.4)' : '1px solid transparent',
+    cursor: 'pointer',
+    display: 'flex',
+    alignItems: 'center',
+    gap: '6px'
+  });
 
   const handleCopyText = (text: string) => {
     navigator.clipboard.writeText(text);
@@ -75,19 +149,7 @@ export const ProjectDocumentationView: React.FC<ProjectDocumentationViewProps> =
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
           <button
             onClick={() => setActiveTab('meeting_summary')}
-            style={{
-              padding: '6px 14px',
-              borderRadius: '8px',
-              fontSize: '0.82rem',
-              fontWeight: 700,
-              background: activeTab === 'meeting_summary' ? 'var(--primary-light)' : 'transparent',
-              color: activeTab === 'meeting_summary' ? '#a5b4fc' : 'var(--text-muted)',
-              border: activeTab === 'meeting_summary' ? '1px solid rgba(99, 102, 241, 0.4)' : '1px solid transparent',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px'
-            }}
+            style={tabButton(activeTab === 'meeting_summary')}
           >
             <Clock size={14} />
             Resumo da Reunião
@@ -95,19 +157,7 @@ export const ProjectDocumentationView: React.FC<ProjectDocumentationViewProps> =
 
           <button
             onClick={() => setActiveTab('personas')}
-            style={{
-              padding: '6px 14px',
-              borderRadius: '8px',
-              fontSize: '0.82rem',
-              fontWeight: 700,
-              background: activeTab === 'personas' ? 'rgba(99, 102, 241, 0.25)' : 'transparent',
-              color: activeTab === 'personas' ? '#c4b5fd' : 'var(--text-muted)',
-              border: activeTab === 'personas' ? '1px solid rgba(99, 102, 241, 0.4)' : '1px solid transparent',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px'
-            }}
+            style={tabButton(activeTab === 'personas')}
           >
             <Users size={14} />
             Personas Vivas ({personas.length})
@@ -115,19 +165,7 @@ export const ProjectDocumentationView: React.FC<ProjectDocumentationViewProps> =
 
           <button
             onClick={() => setActiveTab('bugs')}
-            style={{
-              padding: '6px 14px',
-              borderRadius: '8px',
-              fontSize: '0.82rem',
-              fontWeight: 700,
-              background: activeTab === 'bugs' ? 'rgba(244, 63, 94, 0.25)' : 'transparent',
-              color: activeTab === 'bugs' ? '#fda4af' : 'var(--text-muted)',
-              border: activeTab === 'bugs' ? '1px solid rgba(244, 63, 94, 0.4)' : '1px solid transparent',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px'
-            }}
+            style={tabButton(activeTab === 'bugs')}
           >
             <Bug size={14} />
             Bugs Relatados ({bugReports.length})
@@ -135,19 +173,7 @@ export const ProjectDocumentationView: React.FC<ProjectDocumentationViewProps> =
 
           <button
             onClick={() => setActiveTab('prd')}
-            style={{
-              padding: '6px 14px',
-              borderRadius: '8px',
-              fontSize: '0.82rem',
-              fontWeight: 700,
-              background: activeTab === 'prd' ? 'var(--accent-cyan-light)' : 'transparent',
-              color: activeTab === 'prd' ? '#67e8f9' : 'var(--text-muted)',
-              border: activeTab === 'prd' ? '1px solid rgba(6, 182, 212, 0.4)' : '1px solid transparent',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px'
-            }}
+            style={tabButton(activeTab === 'prd')}
           >
             <FileText size={14} />
             PRD Vivo
@@ -155,39 +181,39 @@ export const ProjectDocumentationView: React.FC<ProjectDocumentationViewProps> =
 
           <button
             onClick={() => setActiveTab('ai_spec')}
-            style={{
-              padding: '6px 14px',
-              borderRadius: '8px',
-              fontSize: '0.82rem',
-              fontWeight: 700,
-              background: activeTab === 'ai_spec' ? 'rgba(6, 182, 212, 0.25)' : 'transparent',
-              color: activeTab === 'ai_spec' ? '#67e8f9' : 'var(--text-muted)',
-              border: activeTab === 'ai_spec' ? '1px solid rgba(6, 182, 212, 0.4)' : '1px solid transparent',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px'
-            }}
+            style={tabButton(activeTab === 'ai_spec')}
           >
             <Bot size={14} />
             SPEC.md (Para IA)
           </button>
 
           <button
+            onClick={() => setActiveTab('qa')}
+            style={tabButton(activeTab === 'qa')}
+          >
+            <ListChecks size={14} />
+            QA.md
+          </button>
+
+          <button
+            onClick={() => setActiveTab('arq')}
+            style={tabButton(activeTab === 'arq')}
+          >
+            <FileCode size={14} />
+            arq.md
+          </button>
+
+          <button
+            onClick={() => setActiveTab('security')}
+            style={tabButton(activeTab === 'security')}
+          >
+            <ShieldAlert size={14} />
+            security.md
+          </button>
+
+          <button
             onClick={() => setActiveTab('canvas')}
-            style={{
-              padding: '6px 14px',
-              borderRadius: '8px',
-              fontSize: '0.82rem',
-              fontWeight: 700,
-              background: activeTab === 'canvas' ? 'var(--accent-emerald-light)' : 'transparent',
-              color: activeTab === 'canvas' ? '#6ee7b7' : 'var(--text-muted)',
-              border: activeTab === 'canvas' ? '1px solid rgba(16, 185, 129, 0.4)' : '1px solid transparent',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px'
-            }}
+            style={tabButton(activeTab === 'canvas')}
           >
             <LayoutGrid size={14} />
             Lean Canvas (9 Blocos)
@@ -195,19 +221,7 @@ export const ProjectDocumentationView: React.FC<ProjectDocumentationViewProps> =
 
           <button
             onClick={() => setActiveTab('decisions')}
-            style={{
-              padding: '6px 14px',
-              borderRadius: '8px',
-              fontSize: '0.82rem',
-              fontWeight: 700,
-              background: activeTab === 'decisions' ? 'var(--accent-amber-light)' : 'transparent',
-              color: activeTab === 'decisions' ? '#fcd34d' : 'var(--text-muted)',
-              border: activeTab === 'decisions' ? '1px solid rgba(245, 158, 11, 0.4)' : '1px solid transparent',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px'
-            }}
+            style={tabButton(activeTab === 'decisions')}
           >
             <History size={14} />
             Decision Log ({decisionLog.length})
@@ -592,6 +606,54 @@ export const ProjectDocumentationView: React.FC<ProjectDocumentationViewProps> =
             </pre>
           </div>
         </div>
+      )}
+
+      {/* Tab: QA.md — critérios de aceite e cenários de teste (Fase 4) */}
+      {activeTab === 'qa' && (
+        <GeneratedDocTab
+          icon={<ListChecks size={18} color="#10b981" />}
+          title="QA.md — Critérios de Aceite e Cenários de Teste"
+          description="Gherkin consolidado de todas as histórias do backlog, com 3Ws, rastreabilidade e cobertura. História sem critério sai como “Não informado”."
+          content={exportService.exportToQA(targetProject)}
+          filename="qa.md"
+          downloadLabel="Baixar qa.md"
+          copyLabel="Copiar QA.md"
+          accent="#10b981"
+          copied={copiedMsg}
+          onCopy={handleCopyText}
+        />
+      )}
+
+      {/* Tab: arq.md — arquitetura (Fase 4) */}
+      {activeTab === 'arq' && (
+        <GeneratedDocTab
+          icon={<FileCode size={18} color="#6366f1" />}
+          title="arq.md — Arquitetura"
+          description="Stack, módulos e onde os dados ficam, apurados no código. O que não foi apurado sai como “Não informado”."
+          content={exportService.exportToArq(targetProject)}
+          filename="arq.md"
+          downloadLabel="Baixar arq.md"
+          copyLabel="Copiar arq.md"
+          accent="#6366f1"
+          copied={copiedMsg}
+          onCopy={handleCopyText}
+        />
+      )}
+
+      {/* Tab: security.md — segurança e privacidade (Fase 4) */}
+      {activeTab === 'security' && (
+        <GeneratedDocTab
+          icon={<ShieldAlert size={18} color="#f59e0b" />}
+          title="security.md — Segurança e Privacidade"
+          description="O que o app faz e não faz com os dados e com a chave de IA, incluindo a ressalva da E1.1 (revogar a chave antiga)."
+          content={exportService.exportToSecurity(targetProject)}
+          filename="security.md"
+          downloadLabel="Baixar security.md"
+          copyLabel="Copiar security.md"
+          accent="#f59e0b"
+          copied={copiedMsg}
+          onCopy={handleCopyText}
+        />
       )}
 
       {/* Tab: Lean Canvas */}

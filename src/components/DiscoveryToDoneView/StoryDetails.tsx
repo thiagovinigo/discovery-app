@@ -1,14 +1,17 @@
 import React from 'react';
-import type { ChecklistItem, UserStory } from '../../types/discovery';
+import type { ChecklistItem, DiscoveryProject, StoryRefinement, UserStory } from '../../types/discovery';
 import { StoryEvidence } from './StoryEvidence';
 import { StoryAcceptanceCriteria } from './StoryAcceptanceCriteria';
 import { StoryChecklists } from './StoryChecklists';
 import { StoryTasks } from './StoryTasks';
+import { StoryRefinementPanel } from './StoryRefinement';
 
 interface StoryDetailsProps {
   story: UserStory;
   epicId: string;
   featureId: string;
+  project?: DiscoveryProject;
+  onApplyRefinement?: (epicId: string, featId: string, storyId: string, refinement: StoryRefinement) => void;
   checklists: { dor: ChecklistItem[]; dod: ChecklistItem[] };
   onToggleChecklist: (epicId: string, featId: string, storyId: string, type: 'dor' | 'dod', itemId: string) => void;
   onUpdateTaskStatus: (epicId: string, featId: string, storyId: string, taskId: string, newStatus: 'todo' | 'in_progress' | 'done') => void;
@@ -19,6 +22,8 @@ export const StoryDetails: React.FC<StoryDetailsProps> = ({
   story,
   epicId,
   featureId,
+  project,
+  onApplyRefinement,
   checklists,
   onToggleChecklist,
   onUpdateTaskStatus,
@@ -37,6 +42,14 @@ export const StoryDetails: React.FC<StoryDetailsProps> = ({
       </div>
 
       <StoryAcceptanceCriteria story={story} />
+
+      <StoryRefinementPanel
+        story={story}
+        epicId={epicId}
+        featureId={featureId}
+        project={project}
+        onApplyRefinement={onApplyRefinement}
+      />
 
       <StoryChecklists
         story={story}

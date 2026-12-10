@@ -123,6 +123,8 @@ describe('App: fechamento da reunião', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: /Gravação & Sala ao Vivo/ }));
     fireEvent.click(await screen.findByRole('button', { name: /Iniciar primeira sessão/ }));
+    // O fechamento vive na aba "Fechamento" da preparação da sala (Fase 1)
+    fireEvent.click(await screen.findByRole('tab', { name: 'Fechamento' }));
     fireEvent.change(await screen.findByLabelText('O que ficou claro?'), { target: { value: 'Escopo fechado' } });
     fireEvent.click(screen.getByRole('button', { name: 'Salvar fechamento' }));
 

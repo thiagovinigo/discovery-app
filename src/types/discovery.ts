@@ -126,6 +126,27 @@ export interface AcceptanceCriteria {
   then: string;
 }
 
+/** Status de uma história no kanban: derivado das tasks, não é campo próprio. */
+export type StoryStatus = 'todo' | 'in_progress' | 'done';
+
+/**
+ * Refinamento de uma história (Fase 3): 3Ws (Quem / O quê / Por quê — sentido confirmado pelo
+ * usuário), critérios de aceite (Gherkin) e cenários de teste propostos. É uma proposta aplicada
+ * pelo PO, nunca escrita silenciosa: os campos crus (`asA`/`iWantTo`/`soThat`) continuam intactos
+ * e o qa.md prefere este campo quando existe. `source` registra de onde veio cada campo refinado
+ * ('ai' ou 'local', como no top 5 #1). Opcional: histórias antigas abrem sem refinamento.
+ */
+export interface StoryRefinement {
+  threeWs: { who: string; what: string; why: string };
+  acceptanceCriteria: AcceptanceCriteria[];
+  testScenarios: string[];
+  source: 'ai' | 'local';
+  /** ISO-8601 de quando o refinamento foi aplicado. */
+  refinedAt: string;
+  /** Citação da fala de origem, quando o refinamento derivou de evidência real. */
+  evidenceQuote?: string;
+}
+
 /** `hypothesis`: sem evidência; `validated`: uma reunião confirmou; `contested`: uma fala contradiz; `invalidated`: descartado. */
 export type ValidationStatus = 'hypothesis' | 'validated' | 'contested' | 'invalidated';
 
@@ -197,6 +218,8 @@ export interface UserStory extends BacklogMeta {
   dorChecklist?: ChecklistItem[];
   dodChecklist?: ChecklistItem[];
   isBug?: boolean;
+  /** Refinamento aplicado pelo PO (Fase 3): 3Ws, Gherkin e cenários de teste propostos. */
+  refinement?: StoryRefinement;
 }
 
 export interface Feature extends BacklogMeta {
@@ -349,6 +372,26 @@ export interface MeetingSession {
   minutes?: MeetingMinutes;
   type?: MeetingType;
   assistant?: AssistantState;
+  /**
+   * Revisão guiada pós-entrevista (Fase 2): decisões do PO sobre dores, JTBDs e propostas, item a item.
+   * Opcional: sessões antigas não têm revisão e abrem sem perder nada.
+   */
+  guidedReview?: GuidedReviewState;
+}
+
+/** Uma decisão da revisão guiada sobre um item da reunião. */
+export interface GuidedReviewDecision {
+  /** Id da dor, do JTBD ou da proposta revisada. */
+  itemId: string;
+  kind: 'pain' | 'jtbd' | 'proposal';
+  decision: 'confirmed' | 'contested' | 'accepted' | 'rejected' | 'skipped';
+  /** Instante ISO da decisão. */
+  at: string;
+}
+
+/** Estado da revisão guiada de uma sessão: as decisões já tomadas pelo PO. */
+export interface GuidedReviewState {
+  decisions: GuidedReviewDecision[];
 }
 
 export type StakeholderRole = 'decisor' | 'patrocinador' | 'usuario' | 'especialista' | 'impactado' | 'outro';

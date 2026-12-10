@@ -297,45 +297,50 @@ export const AudioCaptureBar: React.FC<AudioCaptureBarProps> = ({
         )}
       </div>
 
-      {/* Right: Realistic Simulation Tester */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', background: 'rgba(30, 41, 59, 0.6)', padding: '6px 12px', borderRadius: '10px', border: '1px solid var(--border-subtle)' }}>
-        <Sparkles size={16} color="var(--accent-amber)" />
-        <span style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-muted)' }}>Simulação:</span>
-        <select
-          value={selectedScenarioId}
-          onChange={(e) => setSelectedScenarioId(e.target.value)}
-          disabled={isSimulating}
-          style={{
-            background: 'rgba(15, 23, 42, 0.9)',
-            color: 'var(--text-main)',
-            border: '1px solid var(--border-subtle)',
-            borderRadius: '6px',
-            padding: '4px 8px',
-            fontSize: '0.78rem',
-            outline: 'none',
-            cursor: 'pointer',
-            maxWidth: '220px'
-          }}
-        >
-          {SIMULATION_SCENARIOS.map(s => (
-            <option key={s.id} value={s.id}>{s.name}</option>
-          ))}
-        </select>
+      {/* Simulação (teste): recolhida por padrão — antes ocupava a barra de captura ao lado dos controles reais de gravação. */}
+      <details style={{ background: 'rgba(30, 41, 59, 0.6)', padding: '6px 12px', borderRadius: '10px', border: '1px solid var(--border-subtle)' }}>
+        <summary style={{ cursor: 'pointer', fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <Sparkles size={16} color="var(--accent-amber)" />
+          Simulação (teste)
+        </summary>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '8px' }}>
+          <select
+            value={selectedScenarioId}
+            onChange={(e) => setSelectedScenarioId(e.target.value)}
+            disabled={isSimulating}
+            aria-label="Cenário de simulação"
+            style={{
+              background: 'rgba(15, 23, 42, 0.9)',
+              color: 'var(--text-main)',
+              border: '1px solid var(--border-subtle)',
+              borderRadius: '6px',
+              padding: '4px 8px',
+              fontSize: '0.78rem',
+              outline: 'none',
+              cursor: 'pointer',
+              maxWidth: '220px'
+            }}
+          >
+            {SIMULATION_SCENARIOS.map(s => (
+              <option key={s.id} value={s.id}>{s.name}</option>
+            ))}
+          </select>
 
-        <button
-          onClick={handleStartSimulation}
-          className={`btn ${isSimulating ? 'btn-danger' : 'btn-secondary'}`}
-          style={{ padding: '5px 10px', fontSize: '0.78rem' }}
-          title="Simula uma conversa real de discovery ao vivo para você ver as sugestões, mapas e tarefas sendo gerados em tempo real!"
-        >
-          {isSimulating ? <Square size={13} /> : <Play size={13} color="var(--accent-emerald)" />}
-          {isSimulating ? 'Parar Simulação' : 'Testar ao Vivo'}
-        </button>
+          <button
+            onClick={handleStartSimulation}
+            className={`btn ${isSimulating ? 'btn-danger' : 'btn-secondary'}`}
+            style={{ padding: '5px 10px', fontSize: '0.78rem' }}
+            title="Simula uma conversa real de discovery ao vivo para você ver as sugestões, mapas e tarefas sendo gerados em tempo real!"
+          >
+            {isSimulating ? <Square size={13} /> : <Play size={13} color="var(--accent-emerald)" />}
+            {isSimulating ? 'Parar Simulação' : 'Testar ao Vivo'}
+          </button>
 
-        <div title="Dica: Você pode testar agora mesmo clicando em 'Testar ao Vivo' para ver a IA ouvindo e reagindo à conversa!">
-          <Info size={14} color="var(--text-dim)" style={{ cursor: 'pointer' }} />
+          <div title="Dica: Você pode testar agora mesmo clicando em 'Testar ao Vivo' para ver a IA ouvindo e reagindo à conversa!">
+            <Info size={14} color="var(--text-dim)" style={{ cursor: 'pointer' }} />
+          </div>
         </div>
-      </div>
+      </details>
     </div>
   );
 };

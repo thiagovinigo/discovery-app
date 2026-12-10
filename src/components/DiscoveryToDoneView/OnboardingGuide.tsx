@@ -92,7 +92,7 @@ export const OnboardingGuide: React.FC<OnboardingGuideProps> = ({
               style={{ fontSize: '0.75rem', padding: '6px 10px', gap: '5px' }}
             >
               <Sparkles size={13} />
-              {isGenerating ? 'Gerando...' : 'Sintetizar com IA'}
+              {isGenerating ? 'Gerando propostas…' : 'Gerar propostas para o backlog'}
             </button>
           </div>
         </div>

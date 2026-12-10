@@ -58,9 +58,10 @@ export const BacklogHeader: React.FC<BacklogHeaderProps> = ({
           disabled={isGenerating}
           className="btn btn-primary"
           style={{ fontSize: '0.82rem', gap: '8px' }}
+          title="Gera propostas a partir das reuniões para você revisar antes de entrar no backlog"
         >
           <Sparkles size={16} />
-          {isGenerating ? 'IA Estruturando Backlog...' : 'Gerar / Refinar Backlog com IA'}
+          {isGenerating ? 'Gerando propostas…' : 'Gerar propostas para o backlog'}
         </button>
       </div>
     </div>

@@ -1,5 +1,5 @@
 import React from 'react';
-import type { ChecklistItem, Feature, UserStory } from '../../types/discovery';
+import type { ChecklistItem, DiscoveryProject, Feature, StoryRefinement, UserStory } from '../../types/discovery';
 import { getDomainBadge } from './storyBadges';
 import { StoryCard } from './StoryCard';
 
@@ -10,6 +10,8 @@ interface FeatureCardProps {
   onToggleStory: (storyId: string) => void;
   copiedStoryId: string | null;
   onCopyStory: (story: UserStory) => void;
+  project?: DiscoveryProject;
+  onApplyRefinement?: (epicId: string, featId: string, storyId: string, refinement: StoryRefinement) => void;
   getStoryChecklists: (story: UserStory) => { dor: ChecklistItem[]; dod: ChecklistItem[] };
   onToggleChecklist: (epicId: string, featId: string, storyId: string, type: 'dor' | 'dod', itemId: string) => void;
   onUpdateTaskStatus: (epicId: string, featId: string, storyId: string, taskId: string, newStatus: 'todo' | 'in_progress' | 'done') => void;
@@ -23,6 +25,8 @@ export const FeatureCard: React.FC<FeatureCardProps> = ({
   onToggleStory,
   copiedStoryId,
   onCopyStory,
+  project,
+  onApplyRefinement,
   getStoryChecklists,
   onToggleChecklist,
   onUpdateTaskStatus,
@@ -74,6 +78,8 @@ export const FeatureCard: React.FC<FeatureCardProps> = ({
                         onToggle={() => onToggleStory(us.id)}
                         copied={copiedStoryId === us.id}
                         onCopy={onCopyStory}
+                        project={project}
+                        onApplyRefinement={onApplyRefinement}
                         checklists={getStoryChecklists(us)}
                         onToggleChecklist={onToggleChecklist}
                         onUpdateTaskStatus={onUpdateTaskStatus}

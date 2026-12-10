@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import {
+  ClipboardCheck,
   FileText,
   Flag,
   GitBranch,
@@ -29,6 +30,14 @@ import type { ClosingAnswers } from '../services/meetingCopilotService';
 import { addChildNode, deleteNode, renameNode } from '../services/mindMapService';
 import { updateMinutes } from '../services/minutesService';
 import { suggestSpeakers } from '../services/speakerService';
+import type { Proposal } from '../services/backlogProposals';
+import {
+  buildGuidedReviewSteps,
+  clearGuidedReview,
+  pendingGuidedReviewSteps,
+  recordGuidedReviewDecision
+} from '../services/guidedReviewService';
+import type { GuidedReviewDecisionValue, GuidedReviewStepKind } from '../services/guidedReviewService';
 import {
   addStoryMapCard,
   moveStoryMapCard,
@@ -38,6 +47,8 @@ import {
 import { AgentPanel } from './AgentPanel';
 import { AssistantPanel } from './AssistantPanel';
 import { AudioCaptureBar } from './AudioCaptureBar';
+import { GuidedReviewPanel } from './GuidedReviewPanel';
+import { LiveCopilotStrip } from './LiveCopilotStrip';
 import { LiveQuestionPrompter } from './LiveQuestionPrompter';
 import { LiveSessionsManager } from './LiveSessionsManager';
 import { LiveTranscriptionView } from './LiveTranscriptionView';
@@ -118,6 +129,12 @@ export interface LiveRoomViewProps {
   onGenerateAIPrototype: () => void;
   onGenerateMinutes: () => void;
   onGenerateMinutesAI?: () => void;
+  /** Propostas do pacote de revisão desta reunião (E8.4), para a revisão guiada; vazio sem pacote. */
+  pendingProposals?: Proposal[];
+  /** Aplica as propostas aceitas na revisão guiada (o motor do E8.2). */
+  onApplyReview?: (acceptedIds: string[]) => void;
+  /** Leva à tela de Backlog depois da revisão guiada. */
+  onGoToBacklog?: () => void;
 }
 
 export const LiveRoomView: React.FC<LiveRoomViewProps> = ({
@@ -173,10 +190,17 @@ export const LiveRoomView: React.FC<LiveRoomViewProps> = ({
   onGenerateOfflinePrototype,
   onGenerateAIPrototype,
   onGenerateMinutes,
-  onGenerateMinutesAI
+  onGenerateMinutesAI,
+  pendingProposals,
+  onApplyReview,
+  onGoToBacklog
 }) => {
   const [internalTab, setInternalTab] = useState<RightTab>('topics');
   const [showShortcutsHelp, setShowShortcutsHelp] = useState(false);
+  /** Aba da preparação da sala: um painel por vez (antes os 4 ficavam empilhados). */
+  const [prepTab, setPrepTab] = useState<'people' | 'agenda' | 'assistant' | 'closing'>('people');
+  /** Revisão guiada: abre sozinha ao encerrar e pode ser reaberta enquanto a ata existir. */
+  const [showGuidedReview, setShowGuidedReview] = useState(false);
   const liveFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const activeRightTab = controlledTab ?? internalTab;
@@ -201,6 +225,10 @@ export const LiveRoomView: React.FC<LiveRoomViewProps> = ({
   }
 
   const speakerSuggestions = suggestSpeakers(currentSession, project.stakeholders ?? []);
+
+  /** Passos da revisão guiada desta reunião (dores, JTBDs e propostas do pacote, se houver). */
+  const guidedSteps = buildGuidedReviewSteps(currentSession, pendingProposals ?? []);
+  const guidedPendingCount = pendingGuidedReviewSteps(currentSession, pendingProposals ?? []).length;
 
   const handleFileUploadInApp = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -292,11 +320,23 @@ export const LiveRoomView: React.FC<LiveRoomViewProps> = ({
             onClick={() => {
               onEndMeeting();
               setActiveRightTab('minutes');
+              setShowGuidedReview(true);
             }}
             title="Para a gravação, atualiza mapa e jornada e gera a ata com decisões, ações e perguntas em aberto"
           >
             <Flag size={13} /> Encerrar reunião
           </button>
+          {currentSession.minutes && guidedSteps.length > 0 && (
+            <button
+              className="btn btn-secondary"
+              style={{ padding: '5px 12px', fontSize: '0.76rem', gap: '6px' }}
+              onClick={() => setShowGuidedReview(true)}
+              title="Revisar com o copiloto, item a item, as dores, os jobs e as propostas desta reunião"
+            >
+              <ClipboardCheck size={13} />
+              {guidedPendingCount > 0 ? `Revisão guiada (${guidedPendingCount} pendente${guidedPendingCount === 1 ? '' : 's'})` : 'Revisão guiada'}
+            </button>
+          )}
         </div>
 
         {showShortcutsHelp && (
@@ -322,37 +362,108 @@ export const LiveRoomView: React.FC<LiveRoomViewProps> = ({
         />
       </div>
 
-      {/* Preparação da sala: aberta antes da conversa, recolhe sozinha quando a primeira fala chega */}
+      {/* Preparação da sala: aberta antes da conversa, recolhe sozinha quando a primeira fala chega.
+          Um painel por vez, em abas — antes pessoas, pauta, assistente e fechamento ficavam
+          empilhados. Os painéis ficam montados (só escondidos) para não perder o rascunho do fechamento. */}
       <details key={`${currentSession.id}:${currentSession.rawTranscript.length > 0}`} open={currentSession.rawTranscript.length === 0} style={{ marginBottom: '10px' }}>
         <summary style={{ cursor: 'pointer', fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-muted)', padding: '4px 0' }}>
           Preparação da sala: pessoas, pauta, assistente e fechamento
         </summary>
-        <SessionPeopleBar
-          stakeholders={project.stakeholders ?? []}
-          participantIds={currentSession.participantIds ?? []}
-          currentSpeakerId={currentSession.currentSpeakerId}
-          onChangeParticipants={onChangeParticipants}
-          onChangeSpeaker={onChangeSpeaker}
-        />
+        <div role="tablist" aria-label="Preparação da sala" style={{ display: 'flex', gap: '6px', margin: '8px 0', flexWrap: 'wrap' }}>
+          {([
+            ['people', 'Pessoas'],
+            ['agenda', 'Pauta'],
+            ['assistant', 'Assistente'],
+            ['closing', 'Fechamento']
+          ] as const).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={prepTab === id}
+              onClick={() => setPrepTab(id)}
+              style={{
+                padding: '4px 12px',
+                borderRadius: '8px',
+                fontSize: '0.76rem',
+                fontWeight: 700,
+                background: prepTab === id ? 'rgba(139, 92, 246, 0.25)' : 'rgba(255,255,255,0.05)',
+                color: prepTab === id ? '#c4b5fd' : 'var(--text-muted)',
+                border: prepTab === id ? '1px solid rgba(139, 92, 246, 0.4)' : '1px solid transparent',
+                cursor: 'pointer'
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <div style={{ display: prepTab === 'people' ? 'block' : 'none' }}>
+          <SessionPeopleBar
+            stakeholders={project.stakeholders ?? []}
+            participantIds={currentSession.participantIds ?? []}
+            currentSpeakerId={currentSession.currentSpeakerId}
+            onChangeParticipants={onChangeParticipants}
+            onChangeSpeaker={onChangeSpeaker}
+          />
+        </div>
 
-        <SessionAgendaCard session={currentSession} />
+        <div style={{ display: prepTab === 'agenda' ? 'block' : 'none' }}>
+          <SessionAgendaCard session={currentSession} />
+          {!currentSession.objective && (currentSession.agenda ?? []).length === 0 && (
+            <p style={{ margin: '6px 0 0', fontSize: '0.76rem', color: 'var(--text-dim)' }}>
+              Sem pauta combinada. Marque a reunião na Agenda para trazer objetivo e pauta para cá.
+            </p>
+          )}
+        </div>
 
-        <AssistantPanel
-          session={currentSession}
-          busy={isAssistantBusy}
-          onChangeType={onChangeSessionType}
-          onToggle={onToggleAssistant}
-          onRunNow={onRunAssistantNow}
-        />
+        <div style={{ display: prepTab === 'assistant' ? 'block' : 'none' }}>
+          <AssistantPanel
+            session={currentSession}
+            busy={isAssistantBusy}
+            onChangeType={onChangeSessionType}
+            onToggle={onToggleAssistant}
+            onRunNow={onRunAssistantNow}
+          />
+        </div>
 
-        <SessionClosingPanel
-          key={currentSession.id}
-          savedNote={closingOf(project.notes ?? [], currentSession.id)}
-          onSave={onSaveClosing}
-          onReviewBacklog={onGenerateBacklogWithAI}
-          isGenerating={isGeneratingBacklog}
-        />
+        <div style={{ display: prepTab === 'closing' ? 'block' : 'none' }}>
+          <SessionClosingPanel
+            key={currentSession.id}
+            savedNote={closingOf(project.notes ?? [], currentSession.id)}
+            onSave={onSaveClosing}
+            onReviewBacklog={onGenerateBacklogWithAI}
+            isGenerating={isGeneratingBacklog}
+          />
+        </div>
       </details>
+
+      {/* Copiloto ao vivo (Fase 2): a próxima pergunta e os nós recentes do mapa, no fluxo principal da sala,
+          sem precisar abrir abas. Só aparece quando a conversa já começou. */}
+      {currentSession.rawTranscript.length > 0 && (
+        <LiveCopilotStrip
+          session={currentSession}
+          onMarkQuestionAsked={onMarkQuestionAsked}
+          onOpenQuestions={() => setActiveRightTab('topics')}
+          onOpenMindMap={() => setActiveRightTab('mindmap')}
+        />
+      )}
+
+      {/* Revisão guiada (Fase 2): abre sozinha ao encerrar; a revisão estática continua na tela de Backlog. */}
+      {showGuidedReview && currentSession.minutes && (
+        <GuidedReviewPanel
+          session={currentSession}
+          proposals={pendingProposals ?? []}
+          onRecordDecision={(kind: GuidedReviewStepKind, itemId: string, decision: GuidedReviewDecisionValue) =>
+            onEditSession(s => recordGuidedReviewDecision(s, kind, itemId, decision))
+          }
+          onApplyAccepted={acceptedIds => onApplyReview?.(acceptedIds)}
+          onGoToBacklog={() => onGoToBacklog?.()}
+          onGenerateProposals={onGenerateBacklogWithAI}
+          isGeneratingBacklog={isGeneratingBacklog}
+          onDismiss={() => setShowGuidedReview(false)}
+          onRestart={() => onEditSession(s => clearGuidedReview(s))}
+        />
+      )}
 
       {/* Input oculto para importação rápida via Empty State */}
       <input
@@ -491,9 +602,15 @@ export const LiveRoomView: React.FC<LiveRoomViewProps> = ({
           </div>
         </div>
       </div>
-      <div style={{ marginTop: '16px' }}>
-        <AgentPanel scope="meeting" title="Agentes de reunião (sobre a sessão atual)" project={project} session={currentSession} />
-      </div>
+      {/* Agentes de reunião: recolhidos por padrão — antes o painel ficava sempre visível abaixo da sala. */}
+      <details style={{ marginTop: '16px' }}>
+        <summary style={{ cursor: 'pointer', fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-muted)', padding: '4px 0' }}>
+          Agentes de reunião
+        </summary>
+        <div style={{ marginTop: '8px' }}>
+          <AgentPanel scope="meeting" title="Agentes de reunião (sobre a sessão atual)" project={project} session={currentSession} />
+        </div>
+      </details>
     </>
   );
 };
