@@ -1,35 +1,16 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   ChecklistItem,
-  DiscoveryProject,
   MeetingSession,
-  StoryMapRelease,
   TranscriptSegment
 } from './types/discovery';
 import { storageService } from './services/storageService';
-import { geminiService } from './services/geminiService';
-import {
-  appendSegments,
-  applyLiveAnalysis,
-  closeMeeting,
-  editMindMap,
-  getActiveSessionContext,
-  getLiveAutoInterval,
-  markQuestionAsked,
-  proposeFocusQuestions,
-  recordIncomingSegment,
-  refreshJourney,
-  refreshMindMap,
-  refreshStoryMap,
-  setLiveAutoInterval,
-  setSessionFocus
-} from './services/sessionService';
-import { generateJourneyWithAI } from './services/journeyService';
-import { proposeStoryMapToBacklog, syncStoryMap } from './services/storyMapService';
-import { proposeMindMapNodeToBacklog } from './services/mindMapService';
-import { buildOfflinePrototype, generatePrototypeWithAI } from './services/prototypeService';
-import { buildWhisperPrompt } from './services/whisperFilter';
+import { getActiveSessionContext, markQuestionAsked, refreshMindMap } from './services/sessionService';
 import { useProjects } from './state/useProjects';
+import { useNotices } from './state/useNotices';
+import { useShortcuts } from './state/useShortcuts';
+import { useRecording } from './state/useRecording';
+import { createSessionActions } from './state/sessionActions';
 import { NoticeToast } from './components/NoticeToast';
 import { StakeholdersView } from './components/StakeholdersView';
 import { InterviewView } from './components/InterviewView';
@@ -49,10 +30,7 @@ import { clearPendingReview, loadPendingReview, savePendingReview } from './stat
 import type { PendingReview } from './state/pendingReviewStore';
 import { AgendaView } from './components/AgendaView';
 import { setCurrentSpeaker, setSessionParticipants } from './services/stakeholderService';
-import { MEETING_TYPE_LABELS, runAssistant, setAssistantEnabled, setSessionType } from './services/assistantService';
-import type { MeetingType } from './types/discovery';
-import { audioService, type AudioStatus } from './services/audioService';
-import { inferSpeakerTurnsFromWhisper, transcribeAudioWithWhisper } from './services/openAiClient';
+import { MEETING_TYPE_LABELS } from './services/assistantService';
 
 import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
@@ -73,19 +51,13 @@ import type { RightTab } from './components/LiveRoomView';
 import type { AppView } from './components/Sidebar';
 import { AutomationDiscoveryView } from './components/AutomationDiscoveryView';
 import { getProjectBlueprint, type ProjectBlueprintId } from './services/projectBlueprints';
-import { applySuggestions, assignSpeaker, suggestSpeakers } from './services/speakerService';
-import { generateMinutesWithAI, withMinutes } from './services/minutesService';
 
 export const App: React.FC = () => {
   const [activeView, setActiveView] = useHashView();
   const [activeRightTab, setActiveRightTab] = useState<RightTab>('topics');
 
-  const [isRecording, setIsRecording] = useState(false);
-  const [recordingDuration, setRecordingDuration] = useState(0);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isGeneratingBacklog, setIsGeneratingBacklog] = useState(false);
-  const [isAnalyzingLive, setIsAnalyzingLive] = useState(false);
-  const [isTranscribingAudio, setIsTranscribingAudio] = useState(false);
   const [isAssistantBusy, setIsAssistantBusy] = useState(false);
   const [isGeneratingPrototype, setIsGeneratingPrototype] = useState(false);
   // O pacote de propostas da IA fica guardado: sobrevive a recarregar a página até o usuário revisar ou descartar
@@ -100,36 +72,13 @@ export const App: React.FC = () => {
   const [slicingStoryId, setSlicingStoryId] = useState<string | null>(null);
   const [generationSessionIds, setGenerationSessionIds] = useState<string[]>([]);
   const [pendingEvidence, setPendingEvidence] = useState<{ projectId: string; suggestions: EvidenceSuggestion[] } | null>(null);
-  const [notice, setNotice] = useState<{ type: 'error' | 'info' | 'success'; text: string } | null>(null);
 
-  // New Specialist backlog features: Focus Mode & Informal Chat Mode
+  // New Specialist backlog features: Focus Mode (o Modo Bate-Papo e a gravação vivem no useRecording)
   const [isFocusMode, setIsFocusMode] = useState(false);
-  const [isInformalChatMode, setIsInformalChatMode] = useState(false);
-  const [autoUpdateInterval, setAutoUpdateIntervalState] = useState<number>(() => getLiveAutoInterval());
+  const toggleFocusMode = useCallback(() => setIsFocusMode(prev => !prev), []);
 
-  const recordingTimerRef = useRef<any>(null);
-  const noticeTimerRef = useRef<any>(null);
-  const lastAiErrorRef = useRef<string>('');
-  // O callback de áudio nasce uma vez e enxergaria o valor antigo do estado; o ref sempre tem o atual
-  const isInformalChatRef = useRef(false);
-  const autoUpdateIntervalRef = useRef(autoUpdateInterval);
-  useEffect(() => {
-    isInformalChatRef.current = isInformalChatMode;
-  }, [isInformalChatMode]);
-  useEffect(() => {
-    autoUpdateIntervalRef.current = autoUpdateInterval;
-  }, [autoUpdateInterval]);
-
-  const handleChangeAutoUpdateInterval = (nextInterval: number) => {
-    setLiveAutoInterval(nextInterval);
-    setAutoUpdateIntervalState(getLiveAutoInterval());
-  };
-
-  const showNotice = useCallback((type: 'error' | 'info' | 'success', text: string) => {
-    setNotice({ type, text });
-    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
-    noticeTimerRef.current = setTimeout(() => setNotice(null), 8000);
-  }, []);
+  // Avisos (toasts): um aviso novo substitui o anterior e some sozinho após 8 segundos
+  const { notice, showNotice, dismissNotice } = useNotices();
 
   // Fonte única do estado de projetos: a lista, e o projeto ativo derivado dela
   const { projects, activeProject, ready, refresh, select, create, importFromJson, remove, clearAll, saveProject, update } = useProjects({
@@ -141,174 +90,56 @@ export const App: React.FC = () => {
     window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
   }, [activeView]);
 
-  // Timer for recording
-  useEffect(() => {
-    if (isRecording) {
-      recordingTimerRef.current = setInterval(() => {
-        setRecordingDuration(prev => prev + 1);
-      }, 1000);
-    } else {
-      if (recordingTimerRef.current) clearInterval(recordingTimerRef.current);
-      setRecordingDuration(0);
-    }
-    return () => {
-      if (recordingTimerRef.current) clearInterval(recordingTimerRef.current);
-    };
-  }, [isRecording]);
+  // Sala ativa: a marcada, ou a primeira do projeto (sem projeto, não há sala).
+  // Fica antes do retorno antecipado para o useRecording e os atalhos funcionarem na tela vazia também.
+  const currentSession: MeetingSession | undefined =
+    activeProject?.sessions.find(s => s.id === activeProject.activeSessionId) ||
+    activeProject?.sessions[0];
 
-  // Incoming Speech or Simulation Chunk.
-  // O callback de áudio é criado uma única vez ao iniciar a gravação e guarda cópias antigas do estado
-  // do React, por isso a sessão é lida do storage a cada fala. A fala é gravada antes de esperar a IA, e a
-  // análise é mesclada depois sobre a sessão atual, sem tocar na transcrição.
-  const handleIncomingTranscript = useCallback(async (
-    speaker: 'Entrevistador (PM)' | 'Usuário / Stakeholder',
-    text: string
-  ) => {
+  // Gravação e transcrição ao vivo da Sala ao Vivo (tolerante a projeto nulo: antes da tela vazia)
+  const {
+    isRecording,
+    recordingDuration,
+    isTranscribingAudio,
+    isAnalyzingLive,
+    isInformalChatMode,
+    autoUpdateInterval,
+    handleChangeAutoUpdateInterval,
+    toggleInformalMode,
+    handleIncomingTranscript,
+    handleStartRecording,
+    handleStopRecording,
+    handleAnalyzeSessionWithAI,
+    handleImportTranscriptFile,
+    handleAudioWhisperUpload
+  } = useRecording({
+    project: activeProject,
+    session: currentSession,
+    refresh,
+    showNotice,
+    openSettings: () => setIsSettingsOpen(true)
+  });
+
+  /** Marca a próxima pergunta pendente do prompter; devolve true se marcou alguma. */
+  const handleMarkNextQuestion = useCallback((): boolean => {
     const context = getActiveSessionContext();
-    if (!context) return;
-    const { project, session } = context;
-
-    const lowered = text.toLowerCase();
-    const newSeg: TranscriptSegment = {
-      id: 'seg-' + Date.now() + '-' + Math.random().toString(36).substring(2, 6),
-      speaker,
-      text,
-      timestamp: new Date().toLocaleTimeString('pt-BR', { minute: '2-digit', second: '2-digit' }),
-      isFinal: true,
-      highlightType: lowered.includes('trava') || lowered.includes('caos') || lowered.includes('dor')
-        ? 'pain'
-        : lowered.includes('queria') || lowered.includes('se tivesse')
-        ? 'jtbd'
-        : undefined
-    };
-
-    const { project: withSegment, triggeredAutoUpdate } = recordIncomingSegment(project.id, session.id, newSeg, {
-      autoInterval: autoUpdateIntervalRef.current,
-      paused: isInformalChatRef.current
-    });
-    if (withSegment) refresh();
-
-    // Modo Bate-Papo Informal (pausado): salva a fala sem acionar IA (economiza tokens e preserva foco)
-    if (isInformalChatRef.current) return;
-
-    // Assistente ligado: acompanha cada fala nova, conforme o tipo da conversa
-    if (session.assistant?.enabled) {
-      void runAssistant(project.id, session.id).then(updated => {
-        if (updated) refresh();
-      });
-    }
-
-    if (!triggeredAutoUpdate) return;
-
-    const recent = [...session.rawTranscript, newSeg].slice(-4).map(s => ({ speaker: s.speaker, text: s.text }));
-    const analysis = await geminiService.analyzeLiveConversation(recent, project.description, { type: session.type, focus: session.focus });
-    if (analysis.error) {
-      // Evita repetir o mesmo aviso a cada fala
-      if (analysis.error !== lastAiErrorRef.current) {
-        lastAiErrorRef.current = analysis.error;
-        showNotice('info', `IA offline: ${analysis.error}`);
-      }
-    } else {
-      lastAiErrorRef.current = '';
-    }
-
-    const withAnalysis = applyLiveAnalysis(project.id, session.id, analysis);
-    if (withAnalysis) refresh();
-  }, [showNotice, refresh]);
-
-  // Audio Capture Controls
-  const handleStartRecording = useCallback(async (source: 'mic' | 'tab') => {
-    try {
-      const onTranscript = (text: string, isFinal: boolean) => {
-        if (!text.trim()) return;
-        if (isFinal) {
-          handleIncomingTranscript('Usuário / Stakeholder', text);
-        }
-      };
-
-      const onStatus = (status: AudioStatus) => {
-        if (status.state === 'listening') {
-          showNotice('success', status.message || 'Microfone conectado! Falando agora...');
-        } else if (status.state === 'error') {
-          showNotice('error', status.message || 'Erro na captura de áudio.');
-          setIsRecording(false);
-        } else if (status.state === 'unsupported') {
-          showNotice('error', status.message || 'Navegador não suporta Web Speech API.');
-          setIsRecording(false);
-        } else if (status.state === 'stopped') {
-          setIsRecording(false);
-        }
-      };
-
-      if (source === 'mic') {
-        await audioService.startMicrophoneCapture(onTranscript, onStatus);
-      } else {
-        await audioService.startTabAudioCapture(onTranscript, onStatus);
-      }
-
-      setIsRecording(true);
-    } catch (e: any) {
-      showNotice('error', `Não foi possível iniciar a captura: ${e?.message || e}`);
-      setIsRecording(false);
-    }
-  }, [handleIncomingTranscript, showNotice]);
-
-  const handleStopRecording = useCallback(() => {
-    audioService.stopCapture();
-    setIsRecording(false);
-  }, []);
-
-  const handleMarkQuestionAsked = useCallback((questionId: string) => {
-    const context = getActiveSessionContext();
-    if (!context) return;
-    const updated = markQuestionAsked(context.project.id, context.session.id, questionId);
+    const unasked = context?.session.liveQuestions.find(q => !q.asked);
+    if (!context || !unasked) return false;
+    const updated = markQuestionAsked(context.project.id, context.session.id, unasked.id);
     if (updated) refresh();
+    return true;
   }, [refresh]);
 
-  // Global Keyboard Shortcuts (Atalhos Globais recomendados pelo Especialista de UX)
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      const activeEl = document.activeElement;
-      const isInput = activeEl && ['INPUT', 'TEXTAREA'].includes(activeEl.tagName);
-
-      // Alt + F: Alternar Modo Foco / Cinema
-      if (e.altKey && (e.key === 'f' || e.key === 'F')) {
-        e.preventDefault();
-        setIsFocusMode(prev => !prev);
-        return;
-      }
-
-      // Atalhos ativos na Sala ao Vivo
-      if (activeView === 'live_room' && !isInput) {
-        // Barra de Espaço: Iniciar/Pausar Gravação
-        if (e.code === 'Space') {
-          e.preventDefault();
-          if (isRecording) {
-            handleStopRecording();
-            showNotice('info', 'Gravação pausada via teclado (Espaço).');
-          } else {
-            handleStartRecording('mic');
-            showNotice('info', 'Escuta iniciada via teclado (Espaço).');
-          }
-          return;
-        }
-
-        // Ctrl + M ou Alt + M: Marcar próxima pergunta do Prompter como feita
-        if ((e.ctrlKey || e.altKey) && (e.key === 'm' || e.key === 'M')) {
-          e.preventDefault();
-          const unasked = getActiveSessionContext()?.session.liveQuestions.find(q => !q.asked);
-          if (unasked) {
-            handleMarkQuestionAsked(unasked.id);
-            showNotice('success', 'Pergunta do Prompter marcada como realizada!');
-          }
-          return;
-        }
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [activeView, isRecording, handleStartRecording, handleStopRecording, handleMarkQuestionAsked, showNotice]);
+  // Atalhos globais de teclado (Alt+F, Espaço e Ctrl/Alt+M na Sala ao Vivo)
+  useShortcuts({
+    activeView,
+    isRecording,
+    onToggleFocusMode: toggleFocusMode,
+    onStartRecording: handleStartRecording,
+    onStopRecording: handleStopRecording,
+    onMarkNextQuestion: handleMarkNextQuestion,
+    showNotice
+  });
 
   // Handlers de projeto: ficam antes do retorno antecipado porque a tela vazia também os usa
   const handleSelectProject = (projectId: string) => {
@@ -394,7 +225,7 @@ export const App: React.FC = () => {
             onNavigateToKnowledge={(view) => setActiveView(view)}
           />
         </main>
-        <NoticeToast notice={notice} onDismiss={() => setNotice(null)} />
+        <NoticeToast notice={notice} onDismiss={dismissNotice} />
         <ApiKeyModal
           isOpen={isSettingsOpen}
           onClose={() => setIsSettingsOpen(false)}
@@ -407,10 +238,6 @@ export const App: React.FC = () => {
       </div>
     );
   }
-
-  const currentSession: MeetingSession | undefined =
-    activeProject.sessions.find(s => s.id === activeProject.activeSessionId) ||
-    activeProject.sessions[0];
 
   // Handler para Relatar Bug de Produção a partir de fala do cliente
   const handleReportBug = (seg: TranscriptSegment) => {
@@ -482,337 +309,46 @@ export const App: React.FC = () => {
     openLiveRoom: () => setActiveView('live_room')
   });
 
-  const handleChangeSessionType = (sessionId: string, type: MeetingType) => {
-    setSessionType(activeProject.id, sessionId, type);
-    refresh();
-  };
-
-  /** Foco da sessão (E7.3): salvar muda as próximas perguntas e a análise, sem apagar as anteriores. */
-  const handleChangeSessionFocus = (sessionId: string, focus: string) => {
-    setSessionFocus(activeProject.id, sessionId, focus);
-    refresh();
-    showNotice('success', focus.trim() ? 'Foco da sessão atualizado.' : 'Foco da sessão removido.');
-  };
-
-  /** Botão "Propor novas perguntas": perguntas do foco atual entram no topo da lista. */
-  const handleProposeFocusQuestions = (sessionId: string) => {
-    const before = currentSession?.liveQuestions.length ?? 0;
-    const updated = proposeFocusQuestions(activeProject.id, sessionId);
-    refresh();
-    const after = updated?.sessions.find(s => s.id === sessionId)?.liveQuestions.length ?? before;
-    const added = after - before;
-    showNotice(
-      added > 0 ? 'success' : 'info',
-      added > 0 ? `${added} pergunta(s) sobre o foco adicionada(s).` : 'As perguntas sobre esse foco já estão na lista.'
-    );
-  };
-
-  const handleToggleAssistant = (sessionId: string, enabled: boolean) => {
-    setAssistantEnabled(activeProject.id, sessionId, enabled);
-    refresh();
-    showNotice('info', enabled ? 'Assistente ligado: ele acompanha cada fala nova.' : 'Assistente desligado.');
-  };
-
-  const handleRunAssistantNow = async (sessionId: string) => {
-    setIsAssistantBusy(true);
-    try {
-      const updated = await runAssistant(activeProject.id, sessionId, { force: true });
-      if (updated) refresh();
-      else showNotice('info', 'Não há falas para o assistente analisar ainda.');
-    } finally {
-      setIsAssistantBusy(false);
-    }
-  };
-
-  const handleStartFirstSession = () => {
-    storageService.createNewSession(activeProject.id);
-    refresh();
-  };
-
-  const handleClearCurrentSessionTranscript = () => {
-    if (!currentSession || !activeProject) return;
-    const updatedSession: MeetingSession = {
-      ...currentSession,
-      rawTranscript: [],
-      painPoints: [],
-      jtbds: [],
-      liveQuestions: [],
-      mindMapNodes: currentSession.mindMapNodes.filter(n => n.type === 'root'),
-      mindMapEdges: []
-    };
-    const updatedProj: DiscoveryProject = {
-      ...activeProject,
-      sessions: activeProject.sessions.map(s => s.id === currentSession.id ? updatedSession : s)
-    };
-    saveProject(updatedProj);
-    showNotice('info', 'Falas e tópicos desta reunião foram limpos com sucesso.');
-  };
-
-  const handleSelectSession = (sessionId: string) => {
-    const updated = { ...activeProject, activeSessionId: sessionId };
-    saveProject(updated);
-  };
-
-  const handleCreateSession = (title: string, participants: string[]) => {
-    const session = storageService.createNewSession(activeProject.id, title, participants);
-    refresh();
-    showNotice('success', `Sala "${session.title}" criada e ativa!`);
-  };
-
-  const handleRenameSession = (sessionId: string, newTitle: string) => {
-    const updatedSessions = activeProject.sessions.map(s =>
-      s.id === sessionId ? { ...s, title: newTitle } : s
-    );
-    const updatedProj = { ...activeProject, sessions: updatedSessions };
-    saveProject(updatedProj);
-    showNotice('success', `Sala renomeada para "${newTitle}".`);
-  };
-
-  // Análise manual ou por lote acionada pelo usuário para toda a conversa
-  const handleAnalyzeSessionWithAI = async () => {
-    if (!currentSession || !activeProject) return;
-
-    if (currentSession.rawTranscript.length === 0) {
-      showNotice('info', 'Nenhuma fala registrada nesta sessão. Grave pelo microfone, anote um insight ou importe um arquivo.');
-      return;
-    }
-
-    setIsAnalyzingLive(true);
-    try {
-      const speechSlice = currentSession.rawTranscript.slice(-12).map(s => ({
-        speaker: s.speaker,
-        text: s.text
-      }));
-
-      const analysis = await geminiService.analyzeLiveConversation(speechSlice, activeProject.description, { type: currentSession.type, focus: currentSession.focus });
-
-      if (analysis.error) {
-        showNotice('info', `Análise local offline realizada (${analysis.error})`);
-      }
-
-      // O merge lê a sessão mais recente do storage: falas gravadas enquanto a IA respondia não se perdem
-      const updated = applyLiveAnalysis(activeProject.id, currentSession.id, analysis);
-      refresh();
-
-      const after = updated?.sessions.find(s => s.id === currentSession.id);
-      const hadRoot = currentSession.mindMapNodes.some(n => n.type === 'root');
-      const addedQuestions = Math.max(0, (after?.liveQuestions.length ?? 0) - currentSession.liveQuestions.length);
-      const addedNodes = Math.max(0, (after?.mindMapNodes.length ?? 0) - currentSession.mindMapNodes.length - (hadRoot ? 0 : 1));
-
-      showNotice('success', `Análise concluída com sucesso! +${addedQuestions} perguntas contextuais e +${addedNodes} nós no mapa mental.`);
-    } catch (err: any) {
-      console.error('Erro na análise da sessão:', err);
-      showNotice('error', `Falha ao processar análise: ${err?.message || err}`);
-    } finally {
-      setIsAnalyzingLive(false);
-    }
-  };
-
-  const handleImportTranscriptFile = async (segments: { speaker: string; text: string; timestamp: string }[]) => {
-    if (!currentSession || !activeProject) return;
-    const converted: TranscriptSegment[] = segments.map((s, idx) => ({
-      id: 'import-' + Date.now() + '-' + idx,
-      speaker: s.speaker as TranscriptSegment['speaker'],
-      text: s.text,
-      timestamp: s.timestamp,
-      isFinal: true
-    }));
-
-    appendSegments(activeProject.id, currentSession.id, converted);
-    refresh();
-
-    showNotice('info', `${converted.length} falas importadas. Sintetizando mapa mental e perguntas...`);
-
-    try {
-      setIsAnalyzingLive(true);
-      const speechSlice = [...currentSession.rawTranscript, ...converted].slice(-12).map(s => ({ speaker: s.speaker, text: s.text }));
-      const analysis = await geminiService.analyzeLiveConversation(speechSlice, activeProject.description, { type: currentSession.type, focus: currentSession.focus });
-
-      const updated = applyLiveAnalysis(activeProject.id, currentSession.id, analysis);
-      refresh();
-
-      const after = updated?.sessions.find(s => s.id === currentSession.id);
-      const addedQuestions = Math.max(0, (after?.liveQuestions.length ?? 0) - currentSession.liveQuestions.length);
-      showNotice('success', `Importação concluída! +${addedQuestions} perguntas e +${analysis.newMindMapNodes.length} tópicos gerados no mapa.`);
-    } catch (e: any) {
-      console.error('Erro ao analisar falas importadas:', e);
-    } finally {
-      setIsAnalyzingLive(false);
-    }
-  };
-
-  const handleAudioWhisperUpload = async (file: File) => {
-    const key = storageService.getOpenAiApiKey();
-    if (!key) {
-      showNotice('error', 'Chave da OpenAI não configurada. Configure sua chave nas Configurações para transcrever arquivos de áudio via Whisper.');
-      setIsSettingsOpen(true);
-      return;
-    }
-
-    try {
-      setIsTranscribingAudio(true);
-      showNotice('info', `🎙️ Enviando áudio "${file.name}" para o OpenAI Whisper... Transcrevendo com alta precisão...`);
-
-      const prompt = buildWhisperPrompt(activeProject, currentSession);
-      const result = await transcribeAudioWithWhisper(file, key, file.name, { prompt });
-
-      if (!result.text && (!result.segments || result.segments.length === 0)) {
-        showNotice('error', 'Nenhuma fala audível detectada neste arquivo de áudio.');
-        return;
-      }
-
-      let parsedSegments: { speaker: string; text: string; timestamp: string }[] = [];
-
-      if (result.segments && result.segments.length > 0) {
-        const turns = inferSpeakerTurnsFromWhisper(result.segments);
-        parsedSegments = turns.map(turn => ({
-          speaker: turn.speaker,
-          text: turn.text,
-          timestamp: audioService.formatSecondsToTimestamp(turn.start)
-        }));
-      } else {
-        const sentences = result.text.split(/(?<=[.?!])\s+/);
-        parsedSegments = sentences.filter(s => s.trim().length > 0).map((sentence, idx) => ({
-          speaker: idx % 2 === 0 ? 'Usuário / Stakeholder' : 'Entrevistador (PM)',
-          text: sentence.trim(),
-          timestamp: audioService.formatSecondsToTimestamp(idx * 8)
-        }));
-      }
-
-      await handleImportTranscriptFile(parsedSegments);
-      showNotice('success', `🎉 Transcrição Whisper concluída! ${parsedSegments.length} falas extraídas com precisão e sintetizadas.`);
-    } catch (err: any) {
-      console.error('Erro no upload Whisper:', err);
-      showNotice('error', `Falha ao transcrever áudio com Whisper: ${err?.message || err}`);
-    } finally {
-      setIsTranscribingAudio(false);
-    }
-  };
-
-  const handleEditSession = (edit: (session: MeetingSession) => MeetingSession) => {
-    if (!currentSession) return;
-    editMindMap(activeProject.id, currentSession.id, edit);
-    refresh();
-  };
-
-  const handleRefreshMap = () => {
-    if (!currentSession) return;
-    refreshMindMap(activeProject.id, currentSession.id);
-    refresh();
-    showNotice('success', 'Mapa mental atualizado com o que foi dito até agora.');
-  };
-
-  const handleAssignSpeaker = (segmentId: string, stakeholderId: string | undefined) =>
-    handleEditSession(s => assignSpeaker(s, segmentId, stakeholderId));
-
-  const handleApplySpeakerSuggestions = () => {
-    const stakeholders = activeProject.stakeholders ?? [];
-    handleEditSession(s => applySuggestions(s, suggestSpeakers(s, stakeholders)));
-    showNotice('success', 'Falas identificadas pelo que foi dito. Confira e ajuste se algo estiver errado.');
-  };
-
-  const handleGenerateMinutes = () => {
-    handleEditSession(s => withMinutes(s, activeProject.stakeholders ?? []));
-    showNotice('success', 'Ata gerada a partir da conversa.');
-  };
-
-  const handleGenerateMinutesAI = async () => {
-    if (!currentSession) return;
-    const enriched = await generateMinutesWithAI(currentSession, activeProject.stakeholders ?? []);
-    handleEditSession(s => ({ ...s, minutes: enriched }));
-    showNotice('success', 'Ata enriquecida com decisões, ações e prazos!');
-  };
-
-  // Encerra: para a gravação, refaz mapa e jornada com tudo o que foi dito e gera a ata
-  const handleEndMeeting = () => {
-    if (!currentSession) return;
-    if (isRecording) handleStopRecording();
-    closeMeeting(activeProject.id, currentSession.id);
-    refresh();
-    setActiveRightTab('minutes');
-    showNotice('success', 'Reunião encerrada: mapa, jornada, story map e ata atualizados. Revise e gere o backlog se fizer sentido.');
-  };
-
-  const handleRefreshJourney = () => {
-    if (!currentSession) return;
-    refreshJourney(activeProject.id, currentSession.id);
-    refresh();
-    showNotice('success', 'Jornada e Story Map atualizados com a sequência contada até agora.');
-  };
-
-  const handleRefreshJourneyAI = async () => {
-    if (!currentSession) return;
-    const withAiJourney = await generateJourneyWithAI(currentSession, activeProject.stakeholders ?? []);
-    handleEditSession(() => syncStoryMap(withAiJourney));
-    showNotice('success', 'Jornada e Story Map enriquecidos com IA!');
-  };
-
-  const handleRefreshStoryMap = () => {
-    if (!currentSession) return;
-    refreshStoryMap(activeProject.id, currentSession.id);
-    refresh();
-    showNotice('success', 'User Story Map atualizado a partir da jornada, dores e JTBDs.');
-  };
-
-  const handleProposeStoryMapToBacklog = (release: StoryMapRelease | 'all') => {
-    if (!currentSession) return;
-    const proposals = proposeStoryMapToBacklog(activeProject, currentSession, release);
-    if (proposals.length === 0) {
-      showNotice('info', 'Nenhuma proposta nova para enviar: as histórias já estão no backlog ou não há cartões nesta faixa.');
-      return;
-    }
-    setPendingReview({
-      projectId: activeProject.id,
-      sessionId: currentSession.id,
-      type: currentSession.type,
-      proposals
-    });
-    setActiveView('backlog');
-    showNotice('success', `${proposals.length} propostas do Story Map enviadas para revisão do backlog!`);
-  };
-
-  const handleProposeMindMapNodeToBacklog = (nodeId: string) => {
-    if (!currentSession) return;
-    const proposals = proposeMindMapNodeToBacklog(activeProject, currentSession, nodeId);
-    if (proposals.length === 0) {
-      showNotice('info', 'Este nó do Mapa Mental já consta no backlog.');
-      return;
-    }
-    setPendingReview({
-      projectId: activeProject.id,
-      sessionId: currentSession.id,
-      type: currentSession.type,
-      proposals
-    });
-    setActiveView('backlog');
-    showNotice('success', 'Nó do Mapa Mental transformado em proposta de História BDD! Revise e aplique ao backlog.');
-  };
-  const _noopStoryMapEnd = () => {
-  };
-
-  const handleGenerateOfflinePrototype = () => {
-    if (!currentSession) return;
-    const proto = buildOfflinePrototype(currentSession, activeProject.name);
-    handleEditSession(s => ({ ...s, prototype: proto }));
-    showNotice('success', 'Wireframe navegável (baixa fidelidade, sem IA) atualizado.');
-  };
-
-  const handleGenerateAIPrototype = async () => {
-    if (!currentSession) return;
-    setIsGeneratingPrototype(true);
-    try {
-      const proto = await generatePrototypeWithAI(currentSession, activeProject);
-      handleEditSession(s => ({ ...s, prototype: proto }));
-      showNotice(
-        'success',
-        proto.source === 'ai'
-          ? 'Protótipo HTML de alta fidelidade gerado com IA!'
-          : 'Sem chave de IA configurada: wireframe de baixa fidelidade atualizado.'
-      );
-    } finally {
-      setIsGeneratingPrototype(false);
-    }
-  };
+  const {
+    handleMarkQuestionAsked,
+    handleChangeSessionType,
+    handleChangeSessionFocus,
+    handleProposeFocusQuestions,
+    handleToggleAssistant,
+    handleRunAssistantNow,
+    handleStartFirstSession,
+    handleClearCurrentSessionTranscript,
+    handleSelectSession,
+    handleCreateSession,
+    handleRenameSession,
+    handleEditSession,
+    handleRefreshMap,
+    handleAssignSpeaker,
+    handleApplySpeakerSuggestions,
+    handleGenerateMinutes,
+    handleGenerateMinutesAI,
+    handleEndMeeting,
+    handleRefreshJourney,
+    handleRefreshJourneyAI,
+    handleRefreshStoryMap,
+    handleProposeStoryMapToBacklog,
+    handleProposeMindMapNodeToBacklog,
+    handleGenerateOfflinePrototype,
+    handleGenerateAIPrototype
+  } = createSessionActions({
+    project: activeProject,
+    session: currentSession,
+    refresh,
+    saveProject,
+    showNotice,
+    setPendingReview,
+    openBacklog: () => setActiveView('backlog'),
+    setActiveRightTab,
+    isRecording,
+    stopRecording: handleStopRecording,
+    setAssistantBusy: setIsAssistantBusy,
+    setGeneratingPrototype: setIsGeneratingPrototype
+  });
 
   const handleUpdateTaskStatus = (
     epicId: string,
@@ -1044,11 +580,7 @@ export const App: React.FC = () => {
             onIncomingTranscript={handleIncomingTranscript}
             onImportTranscriptFile={handleImportTranscriptFile}
             onUploadAudioFile={handleAudioWhisperUpload}
-            onToggleInformalMode={() => {
-              const next = !isInformalChatMode;
-              setIsInformalChatMode(next);
-              showNotice('info', next ? '☕ Modo Bate-Papo ativado: IA pausada para economizar tokens.' : '🎯 Modo Entrevista ativado: IA analisando falas em tempo real.');
-            }}
+            onToggleInformalMode={toggleInformalMode}
             onChangeAutoUpdateInterval={handleChangeAutoUpdateInterval}
             onChangeParticipants={(ids) => {
               if (!currentSession) return;
@@ -1200,7 +732,7 @@ export const App: React.FC = () => {
       </div>
 
       {/* Notificações */}
-      <NoticeToast notice={notice} onDismiss={() => setNotice(null)} />
+      <NoticeToast notice={notice} onDismiss={dismissNotice} />
 
       {/* Settings Modal */}
       <ApiKeyModal
