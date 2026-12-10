@@ -257,7 +257,15 @@ export function suggestTopicQuestions(session: MeetingSession): LiveQuestionSugg
       const question = step.ask(topic.title);
       const id = `tq-${topic.id}-${step.dimension}`;
       if (known.has(id) || known.has(plain(question).trim())) continue;
-      suggestions.push({ id, question, reason: step.reason, category: step.category, asked: false, timestamp: 'Agora' });
+      suggestions.push({
+        id,
+        question,
+        reason: step.reason,
+        category: step.category,
+        asked: false,
+        timestamp: new Date().toISOString(),
+        sourceText: byId.get(topic.segmentIds[0])?.text ?? ''
+      });
       forTopic++;
     }
   }
@@ -334,7 +342,8 @@ export function focusQuestions(focus: string, type: MeetingType = 'discovery'): 
     reason: template.reason,
     category: template.category,
     asked: false,
-    timestamp: 'Agora'
+    timestamp: new Date().toISOString(),
+    sourceText: clean
   }));
 }
 

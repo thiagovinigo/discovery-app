@@ -44,6 +44,8 @@ export interface ApplyOptions {
   at: string;
   /** Reunião que originou a revisão, se houver. */
   sessionId?: string;
+  /** Quem gerou as propostas: a IA (padrão) ou as regras locais sem chave. */
+  author?: 'ai' | 'local';
 }
 
 const SIMILAR_TITLE_THRESHOLD = 0.8;
@@ -218,9 +220,9 @@ const mapFeatures = (epics: Epic[], fn: (feature: Feature) => Feature): Epic[] =
 const mapStories = (epics: Epic[], fn: (story: UserStory) => UserStory): Epic[] =>
   mapFeatures(epics, feature => ({ ...feature, userStories: feature.userStories.map(fn) }));
 
-/** Marca o item e todos os filhos como criados pela IA nesta revisão. */
+/** Marca o item e todos os filhos como criados nesta revisão (pela IA ou pelas regras locais). */
 function stampTree(item: AddProposal['item'], opts: ApplyOptions): AddProposal['item'] {
-  const origin = { author: 'ai' as const, ...(opts.sessionId ? { sessionId: opts.sessionId } : {}) };
+  const origin = { author: opts.author ?? 'ai', ...(opts.sessionId ? { sessionId: opts.sessionId } : {}) };
   const stamp = <U extends object>(value: U): U => stampOrigin(value, origin, opts.at);
   if ('features' in item) return stamp({ ...item, features: item.features.map(f => stampTree(f, opts) as Feature) });
   if ('userStories' in item) return stamp({ ...item, userStories: item.userStories.map(s => stampTree(s, opts) as UserStory) });
@@ -245,7 +247,7 @@ function applyAdd(data: BacklogData, p: AddProposal, opts: ApplyOptions): Backlo
 }
 
 function applyUpdate(data: BacklogData, p: UpdateProposal, opts: ApplyOptions): BacklogData {
-  const summary = `Atualizado pela IA: ${p.changes.map(c => c.label).join(', ')}`;
+  const summary = `${opts.author === 'local' ? 'Atualizado pelas regras locais' : 'Atualizado pela IA'}: ${p.changes.map(c => c.label).join(', ')}`;
   const patchOf = <T extends { id: string }>(item: T): T =>
     item.id === p.targetId ? { ...item, ...p.patch, ...logOnly(item, summary, opts) } : item;
 
@@ -270,7 +272,8 @@ function logOnly(item: object, summary: string, opts: ApplyOptions): { changes: 
 
 /**
  * Aplica ao backlog só as propostas aceitas (`'all'` aceita todas). Não altera o original. Itens novos ganham
- * origem "IA" com a reunião; itens atualizados ganham uma linha no histórico.
+ * origem com a reunião (IA por padrão, ou regras locais quando `opts.author` é 'local'); itens atualizados ganham
+ * uma linha no histórico.
  */
 export function applyProposals(existing: BacklogData, proposals: Proposal[], accepted: string[] | 'all', opts: ApplyOptions): BacklogData {
   const chosen = accepted === 'all' ? proposals : proposals.filter(p => accepted.includes(p.id));

@@ -202,4 +202,120 @@ describe('LiveRoomView (E11.9)', () => {
     fireEvent.click(screen.getByRole('button', { name: /Encerrar reunião/i }));
     expect(onEndMeeting).toHaveBeenCalledTimes(1);
   });
+
+  it('mostra o selo "Transcrição em tempo real" só gravando no modo Realtime (E12.5)', () => {
+    const { rerender } = render(
+      <LiveRoomView
+        project={makeProject()}
+        currentSession={makeSession()}
+        isRecording
+        transcriptionMode="realtime"
+        isFocusMode={false}
+        isInformalChatMode={false}
+        autoUpdateInterval={2}
+        isTranscribingAudio={false}
+        isAssistantBusy={false}
+        isGeneratingBacklog={false}
+        isAnalyzingLive={false}
+        isGeneratingPrototype={false}
+        onStartFirstSession={vi.fn()}
+        onSelectSession={vi.fn()}
+        onCreateSession={vi.fn()}
+        onRenameSession={vi.fn()}
+        onToggleFocusMode={vi.fn()}
+        onEndMeeting={vi.fn()}
+        onStartRecording={vi.fn()}
+        onStopRecording={vi.fn()}
+        onIncomingTranscript={vi.fn()}
+        onImportTranscriptFile={vi.fn()}
+        onUploadAudioFile={vi.fn()}
+        onToggleInformalMode={vi.fn()}
+        onChangeAutoUpdateInterval={vi.fn()}
+        onChangeParticipants={vi.fn()}
+        onChangeSpeaker={vi.fn()}
+        onChangeSessionType={vi.fn()}
+        onChangeSessionFocus={vi.fn()}
+        onProposeFocusQuestions={vi.fn()}
+        onToggleAssistant={vi.fn()}
+        onRunAssistantNow={vi.fn()}
+        onSaveClosing={vi.fn()}
+        onGenerateBacklogWithAI={vi.fn()}
+        onAssignSpeaker={vi.fn()}
+        onApplySpeakerSuggestions={vi.fn()}
+        onReportBug={vi.fn()}
+        onAnalyzeSessionWithAI={vi.fn()}
+        onClearCurrentSessionTranscript={vi.fn()}
+        onMarkQuestionAsked={vi.fn()}
+        onEditSession={vi.fn()}
+        onRefreshMap={vi.fn()}
+        onRefreshJourney={vi.fn()}
+        onRefreshJourneyAI={vi.fn()}
+        onRefreshStoryMap={vi.fn()}
+        onProposeStoryMapToBacklog={vi.fn()}
+        onGenerateOfflinePrototype={vi.fn()}
+        onGenerateAIPrototype={vi.fn()}
+        onGenerateMinutes={vi.fn()}
+        onGenerateMinutesAI={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText('Transcrição em tempo real')).toBeTruthy();
+
+    rerender(
+      <LiveRoomView
+        project={makeProject()}
+        currentSession={makeSession()}
+        isRecording
+        transcriptionMode="standard"
+        isFocusMode={false}
+        isInformalChatMode={false}
+        autoUpdateInterval={2}
+        isTranscribingAudio={false}
+        isAssistantBusy={false}
+        isGeneratingBacklog={false}
+        isAnalyzingLive={false}
+        isGeneratingPrototype={false}
+        onStartFirstSession={vi.fn()}
+        onSelectSession={vi.fn()}
+        onCreateSession={vi.fn()}
+        onRenameSession={vi.fn()}
+        onToggleFocusMode={vi.fn()}
+        onEndMeeting={vi.fn()}
+        onStartRecording={vi.fn()}
+        onStopRecording={vi.fn()}
+        onIncomingTranscript={vi.fn()}
+        onImportTranscriptFile={vi.fn()}
+        onUploadAudioFile={vi.fn()}
+        onToggleInformalMode={vi.fn()}
+        onChangeAutoUpdateInterval={vi.fn()}
+        onChangeParticipants={vi.fn()}
+        onChangeSpeaker={vi.fn()}
+        onChangeSessionType={vi.fn()}
+        onChangeSessionFocus={vi.fn()}
+        onProposeFocusQuestions={vi.fn()}
+        onToggleAssistant={vi.fn()}
+        onRunAssistantNow={vi.fn()}
+        onSaveClosing={vi.fn()}
+        onGenerateBacklogWithAI={vi.fn()}
+        onAssignSpeaker={vi.fn()}
+        onApplySpeakerSuggestions={vi.fn()}
+        onReportBug={vi.fn()}
+        onAnalyzeSessionWithAI={vi.fn()}
+        onClearCurrentSessionTranscript={vi.fn()}
+        onMarkQuestionAsked={vi.fn()}
+        onEditSession={vi.fn()}
+        onRefreshMap={vi.fn()}
+        onRefreshJourney={vi.fn()}
+        onRefreshJourneyAI={vi.fn()}
+        onRefreshStoryMap={vi.fn()}
+        onProposeStoryMapToBacklog={vi.fn()}
+        onGenerateOfflinePrototype={vi.fn()}
+        onGenerateAIPrototype={vi.fn()}
+        onGenerateMinutes={vi.fn()}
+        onGenerateMinutesAI={vi.fn()}
+      />
+    );
+
+    expect(screen.queryByText('Transcrição em tempo real')).toBeNull();
+  });
 });

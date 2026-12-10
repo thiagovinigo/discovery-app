@@ -1,15 +1,13 @@
-import { storageService } from '../services/storageService';
-import { geminiService } from '../services/geminiService';
 import { planBacklogMerge } from '../services/backlogMerge';
-import { applyProposals, mergeStories, planBacklogProposals, sanitizeBacklogEpics } from '../services/backlogProposals';
+import { applyProposals, mergeStories, sanitizeBacklogEpics } from '../services/backlogProposals';
+import { generateProposalsForSessions } from '../services/backlogGeneration';
 import { changeWithSnapshot, lastSnapshot, undoLast } from '../services/backlogHistoryService';
 import { applyEvidence, suggestEvidence } from '../services/evidenceService';
 import type { EvidenceSuggestion } from '../services/evidenceService';
-import { buildGenerationInput } from '../services/generationInput';
 import { sliceStory } from '../services/slicingService';
 import type { StorySlicePart } from '../services/slicingService';
 import type { PendingReview } from './pendingReviewStore';
-import type { DiscoveryProject, MeetingSession, UserStory } from '../types/discovery';
+import type { ChecklistItem, DiscoveryProject, MeetingSession, PRDDocument, UserStory } from '../types/discovery';
 
 type NoticeType = 'error' | 'info' | 'success';
 
@@ -33,6 +31,15 @@ export interface BacklogActionsDeps {
 }
 
 const UNDO_HINT = 'Dá para desfazer no painel de saúde do backlog.';
+
+/**
+ * No caminho offline, o PRD só ganha o que deriva das dores reais: preenche o problema quando ainda está vazio
+ * e não toca em nenhum outro campo que o usuário já escreveu — nem o título, nem a versão.
+ */
+function fillDraftProblem(existing: PRDDocument, generated: PRDDocument): PRDDocument {
+  if (existing.problemStatement.trim() || !generated.problemStatement.trim()) return existing;
+  return { ...existing, problemStatement: generated.problemStatement };
+}
 
 /**
  * Ações sobre o backlog: gerar propostas com a IA, aplicar a revisão, registrar evidências, fatiar, mesclar duplicadas e
@@ -133,8 +140,13 @@ export function createBacklogActions(deps: BacklogActionsDeps) {
     const { proposals, sessionId } = deps.pendingReview;
     const at = new Date().toISOString();
     update(project.id, p =>
-      changeWithSnapshot(p, `Aplicou ${acceptedIds.length} proposta(s) da IA`, at, q => {
-        const next = applyProposals({ okrs: q.okrs, epics: q.epics, prd: q.prd }, proposals, acceptedIds, { at, sessionId });
+      changeWithSnapshot(p, `Aplicou ${acceptedIds.length} proposta(s) da revisão do backlog`, at, q => {
+        const next = applyProposals(
+          { okrs: q.okrs, epics: q.epics, prd: q.prd },
+          proposals,
+          acceptedIds,
+          { at, sessionId, author: deps.pendingReview?.source === 'offline' ? 'local' : 'ai' }
+        );
         return { ...q, okrs: next.okrs, epics: next.epics };
       })
     );
@@ -142,44 +154,121 @@ export function createBacklogActions(deps: BacklogActionsDeps) {
     showNotice('success', `${acceptedIds.length} de ${proposals.length} proposta(s) aplicada(s) ao backlog.`);
   };
 
+  /** Alterna um item de DoR/DoD de uma história, sem tocar a outra lista. */
+  const handleToggleStoryChecklist = (
+    epicId: string,
+    featId: string,
+    storyId: string,
+    type: 'dor' | 'dod',
+    itemId: string
+  ) => {
+    const toggle = (items: ChecklistItem[]) => items.map(i => (i.id === itemId ? { ...i, checked: !i.checked } : i));
+    // A leitura é do projeto mais recente do armazenamento: a fábrica pode ter sido criada antes de outra gravação
+    update(project.id, p => {
+      const story = p.epics
+        .find(e => e.id === epicId)
+        ?.features.find(f => f.id === featId)
+        ?.userStories.find(s => s.id === storyId);
+      if (!story) return p;
+      const dor = story.dorChecklist || [];
+      const dod = story.dodChecklist || [];
+      return {
+        ...p,
+        epics: p.epics.map(e =>
+          e.id !== epicId
+            ? e
+            : {
+                ...e,
+                features: e.features.map(f =>
+                  f.id !== featId
+                    ? f
+                    : {
+                        ...f,
+                        userStories: f.userStories.map(s =>
+                          s.id !== storyId
+                            ? s
+                            : { ...s, dorChecklist: type === 'dor' ? toggle(dor) : dor, dodChecklist: type === 'dod' ? toggle(dod) : dod }
+                        )
+                      }
+                )
+              }
+        )
+      };
+    });
+  };
+
+  const handleUpdateTaskStatus = (
+    epicId: string,
+    featId: string,
+    storyId: string,
+    taskId: string,
+    newStatus: 'todo' | 'in_progress' | 'done'
+  ) => {
+    update(project.id, p => ({
+      ...p,
+      epics: p.epics.map(epic => {
+        if (epic.id !== epicId) return epic;
+        return {
+          ...epic,
+          features: epic.features.map(feat => {
+            if (feat.id !== featId) return feat;
+            return {
+              ...feat,
+              userStories: feat.userStories.map(story => {
+                if (story.id !== storyId) return story;
+                return {
+                  ...story,
+                  tasks: story.tasks.map(t => (t.id === taskId ? { ...t, status: newStatus } : t))
+                };
+              })
+            };
+          })
+        };
+      })
+    }));
+  };
+
   const handleGenerateBacklogWithAI = async () => {
     deps.setIsGenerating(true);
     try {
       // As reuniões escolhidas pelo usuário; sem escolha, só a sala ativa
       const sources = deps.generationSessions?.length ? deps.generationSessions : session ? [session] : [];
-      const input = buildGenerationInput(sources);
-      const hasKey = !!storageService.getApiKey();
-      const result = await geminiService.generateFullBacklogAndPRD(
-        project.name + ' - ' + project.description,
-        input.transcript,
-        input.painPoints,
-        input.jtbds
-      );
+      // Mesmo caminho do encerramento automático (E8.4): a geração vive em backlogGeneration
+      const { proposals, result, latestData } = await generateProposalsForSessions(project, sources);
 
       if (result.source === 'offline') {
-        showNotice('error', result.error || 'Não foi possível gerar com a IA.');
-        // Com chave configurada, a falha não deve sobrescrever dados do usuário com exemplo
-        if (hasKey) return;
-      } else {
-        showNotice('success', 'Backlog e PRD gerados com a IA.');
+        // Sem chave, ou com a IA falhando, as propostas vêm das dores e JTBDs reais da reunião, com regras
+        // locais — nunca de exemplo. Sem nada para derivar, nada é criado nem tocado.
+        if (proposals.length === 0) {
+          showNotice('error', result.error || 'Sem dores ou JTBDs na reunião para gerar propostas sem IA.');
+          return;
+        }
+        const prd = fillDraftProblem(latestData.prd, result.prd);
+        if (prd !== latestData.prd) update(project.id, p => ({ ...p, prd }));
+
+        deps.openBacklog();
+        deps.setPendingReview({ projectId: project.id, sessionId: session?.id, type: session?.type, source: 'offline', proposals });
+        showNotice(
+          'info',
+          result.error
+            ? `A IA falhou (${result.error}). ${proposals.length} proposta(s) gerada(s) com regras locais a partir das dores da reunião, sem IA. Revise e aplique o que quiser.`
+            : `${proposals.length} proposta(s) gerada(s) com regras locais a partir das dores da reunião, sem IA. Configure a chave de API para gerar com IA. Revise e aplique o que quiser.`
+        );
+        return;
       }
 
-      // Nada entra no backlog sem o aceite do usuário: a IA gera propostas item a item, e a tela de revisão
-      // aplica só as aceitas, sobre o estado mais recente (o que ele editou durante a geração não é pisado).
-      const latest = storageService.getAllProjects().find(p => p.id === project.id) ?? project;
-      const latestData = { okrs: latest.okrs, epics: latest.epics, prd: latest.prd };
+      showNotice('success', 'Backlog e PRD gerados com a IA.');
 
       // O PRD só é preenchido quando ainda é um rascunho vazio; um PRD que o usuário escreveu não é tocado.
       const prd = planBacklogMerge(latestData, result).merged.prd;
-      if (prd !== latest.prd) update(project.id, p => ({ ...p, prd }));
+      if (prd !== latestData.prd) update(project.id, p => ({ ...p, prd }));
 
-      const proposals = planBacklogProposals(latestData, result);
       deps.openBacklog();
       if (proposals.length === 0) {
         deps.setPendingReview(null);
         showNotice('info', 'A IA não trouxe nada novo nem diferente para o backlog.');
       } else {
-        deps.setPendingReview({ projectId: project.id, sessionId: session?.id, type: session?.type, proposals });
+        deps.setPendingReview({ projectId: project.id, sessionId: session?.id, type: session?.type, source: 'ai', proposals });
         showNotice('info', `A IA fez ${proposals.length} proposta(s) para o backlog. Revise e aplique o que quiser.`);
       }
     } catch (e: unknown) {
@@ -198,6 +287,8 @@ export function createBacklogActions(deps: BacklogActionsDeps) {
     handleFindEvidence,
     handleApplyEvidence,
     handleApplyReview,
+    handleToggleStoryChecklist,
+    handleUpdateTaskStatus,
     handleGenerateBacklogWithAI
   };
 }

@@ -19,6 +19,8 @@ export interface LiveQuestionSuggestion {
     | 'decision' | 'owner' | 'deadline' | 'blocker' | 'acceptance' | 'scope' | 'dependency' | 'estimate';
   asked: boolean;
   timestamp: string;
+  /** Fala do entrevistado que originou a pergunta (texto da fala). Opcional: perguntas antigas não têm. */
+  sourceText?: string;
 }
 
 export interface PainPoint {
@@ -150,7 +152,7 @@ export interface ItemChange {
  * `validation` conta como `hypothesis` e sem `origin` como de origem desconhecida, então dados antigos abrem como estão.
  */
 export interface BacklogMeta {
-  origin?: { author: 'ai' | 'user'; sessionId?: string; quote?: string; timestamp?: string; createdAt: string };
+  origin?: { author: 'ai' | 'user' | 'local'; sessionId?: string; quote?: string; timestamp?: string; createdAt: string };
   validation?: { status: ValidationStatus; evidences: ValidationEvidence[] };
   /** Última verificação de qualidade, em ISO-8601. */
   verifiedAt?: string;

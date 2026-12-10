@@ -1,6 +1,11 @@
 import React from 'react';
 import { LiveQuestionSuggestion } from '../types/discovery';
 import {
+  isQuestionStale,
+  questionAgeLabel,
+  sortQuestionsByRecency
+} from '../services/interviewQuestionService';
+import {
   HelpCircle,
   CheckCircle,
   Copy,
@@ -130,7 +135,7 @@ export const LiveQuestionPrompter: React.FC<LiveQuestionPrompterProps> = ({
     }
   };
 
-  const activeQuestions = questions.filter(q => !q.asked);
+  const activeQuestions = sortQuestionsByRecency(questions.filter(q => !q.asked));
   const askedQuestions = questions.filter(q => q.asked);
 
   return (
@@ -194,24 +199,42 @@ export const LiveQuestionPrompter: React.FC<LiveQuestionPrompterProps> = ({
             )}
           </div>
         ) : (
-          activeQuestions.map((q) => (
+          activeQuestions.map((q) => {
+            const stale = isQuestionStale(q.timestamp);
+            return (
             <div
               key={q.id}
               className="glass-card animate-slide-down"
               style={{
                 padding: '12px 14px',
                 borderLeft: '4px solid var(--primary)',
-                background: 'rgba(15, 23, 42, 0.75)'
+                background: 'rgba(15, 23, 42, 0.75)',
+                opacity: stale ? 0.55 : 1
               }}
             >
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
                 {getCategoryBadge(q.category)}
-                <span style={{ fontSize: '0.7rem', color: 'var(--text-dim)' }}>{q.timestamp}</span>
+                <span style={{ fontSize: '0.7rem', color: 'var(--text-dim)' }}>
+                  {questionAgeLabel(q.timestamp)}
+                  {stale && (
+                    <span style={{ color: '#fcd34d', fontWeight: 700 }}> · desatualizada</span>
+                  )}
+                </span>
               </div>
 
               <p style={{ fontSize: '0.88rem', fontWeight: 600, color: 'var(--text-main)', lineHeight: '1.4', marginBottom: '8px' }}>
                 "{q.question}"
               </p>
+
+              {q.sourceText && (
+                <div
+                  title={q.sourceText}
+                  style={{ fontSize: '0.75rem', color: 'var(--text-muted)', background: 'rgba(0,0,0,0.2)', padding: '6px 10px', borderRadius: '6px', marginBottom: '8px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                >
+                  <span style={{ fontWeight: 600, color: '#a5b4fc' }}>Disse: </span>
+                  “{q.sourceText}”
+                </div>
+              )}
 
               <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', background: 'rgba(0,0,0,0.2)', padding: '6px 10px', borderRadius: '6px', marginBottom: '10px' }}>
                 <span style={{ fontWeight: 600, color: '#a5b4fc' }}>Por que perguntar: </span>
@@ -239,7 +262,8 @@ export const LiveQuestionPrompter: React.FC<LiveQuestionPrompterProps> = ({
                 </button>
               </div>
             </div>
-          ))
+            );
+          })
         )}
 
         {/* Asked questions section */}

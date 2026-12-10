@@ -2,13 +2,13 @@ import { callAI } from './aiClient';
 import { storageService } from './storageService';
 import {
   coachTemplate,
-  jiraSyncTemplate,
-  slicerTemplate,
-  specArchitectTemplate,
   synthesizerTemplate
 } from './studioTemplates';
 
-export type StudioAgentId = 'synthesizer' | 'slicer' | 'spec_architect' | 'coach' | 'jira_sync';
+// E6.2: o Studio mantém só os agentes que não duplicam outras telas. SPIDR vive no `refine`,
+// Jira no backlog e SPEC.md na documentação — os agentes `slicer`, `spec_architect` e `jira_sync`
+// foram removidos junto com seus painéis.
+export type StudioAgentId = 'synthesizer' | 'coach';
 
 export interface StudioAgentResult {
   text: string;
@@ -37,26 +37,6 @@ const AGENTS: Record<StudioAgentId, StudioAgentConfig> = {
     template: synthesizerTemplate,
     templateDelayMs: 800
   },
-  slicer: {
-    label: 'Story Slicer',
-    temperature: 0.3,
-    systemPrompt:
-      'Você é o Story Slicer AI do Discovery ao Done, especialista em fatiamento vertical de épicos pelos métodos SPIDR (Spike, Path, Interface, Data, Rules de Mike Cohn) e PBB (Product Backlog Building de Fábio Aguiar). ' +
-      'Fatie este épico em 3 a 4 histórias verticais no padrão INVEST ("Como... Quero... Para..."), cada uma com Critérios de Aceite BDD Dado/Quando/Então (Gherkin).',
-    userPrompt: input => `Épico a ser fatiado:\n${input}`,
-    template: slicerTemplate,
-    templateDelayMs: 800
-  },
-  spec_architect: {
-    label: 'Spec Architect',
-    temperature: 0.2,
-    systemPrompt:
-      'Você é o Principal Tech Architect AI do Discovery ao Done. Gere um documento canônico SPEC.md completo e de padrão militar para agentes de codificação de IA (Claude Code, Cursor, Antigravity, GitHub Copilot). ' +
-      'Estruture em Markdown com: 1. Princípios de Engenharia & SLA, 2. Modelos Canônicos de Dados (TypeScript interfaces/types), 3. Endpoints REST & Contratos de Serviço, 4. Cenários de Validação Automatizada (Gherkin BDD Given/When/Then), 5. Regras de Idempotência e Auditoria. Responda em português brasileiro.',
-    userPrompt: input => `Gere a SPEC.md completa para esta funcionalidade:\n${input}`,
-    template: specArchitectTemplate,
-    templateDelayMs: 800
-  },
   coach: {
     label: 'Agile Coach',
     temperature: 0.3,
@@ -66,16 +46,6 @@ const AGENTS: Record<StudioAgentId, StudioAgentConfig> = {
     userPrompt: input => `Problema / Cenário do time:\n${input}`,
     template: coachTemplate,
     templateDelayMs: 800
-  },
-  jira_sync: {
-    label: 'Jira Sync',
-    temperature: 0.2,
-    systemPrompt:
-      'Você é o Jira & DevOps Integration Agent do Discovery ao Done. Gere um payload JSON estrito, válido e bem estruturado para importação ou ingestão via API no Jira/Azure DevOps. O payload deve conter: projectKey, generatedAt, issues (com Epics e Stories com Acceptance Criteria BDD Gherkin, Story Points e Labels). Retorne apenas o código JSON formatado.',
-    // para este agente a entrada é a chave do projeto Jira
-    userPrompt: input => `Gere o payload Jira JSON para a chave de projeto "${input}", contendo épicos e histórias de usuário no padrão INVEST com critérios Given/When/Then.`,
-    template: jiraSyncTemplate,
-    templateDelayMs: 600
   }
 };
 

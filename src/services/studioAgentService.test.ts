@@ -14,10 +14,7 @@ const NO_DELAY = { fallbackDelayMs: 0 };
 
 const AGENTS: { id: StudioAgentId; temperature: number; promptHint: string; templateHint: string }[] = [
   { id: 'synthesizer', temperature: 0.3, promptHint: 'Discovery Synthesizer', templateHint: 'Síntese Autônoma' },
-  { id: 'slicer', temperature: 0.3, promptHint: 'Story Slicer', templateHint: 'Histórias Fatiadas' },
-  { id: 'spec_architect', temperature: 0.2, promptHint: 'Principal Tech Architect', templateHint: '# SPEC.md' },
   { id: 'coach', temperature: 0.3, promptHint: 'Agile Coach Prescriber', templateHint: 'Diagnóstico do Agile Coach' },
-  { id: 'jira_sync', temperature: 0.2, promptHint: 'Jira & DevOps Integration Agent', templateHint: 'projectKey' },
 ];
 
 beforeEach(() => {
@@ -44,14 +41,6 @@ describe('runStudioAgent: com chave de API', () => {
     expect(call.userPrompt).toContain('minha entrada');
   });
 
-  it('o agente do Jira pede o payload para a chave de projeto informada', async () => {
-    callAIMock.mockResolvedValue('{}');
-
-    await runStudioAgent('jira_sync', 'FIN', NO_DELAY);
-
-    expect(callAIMock.mock.calls[0][0].userPrompt).toContain('chave de projeto "FIN"');
-  });
-
   it('se a IA falhar, devolve o texto de exemplo marcado como template', async () => {
     callAIMock.mockRejectedValue(new Error('sem rede'));
 
@@ -71,25 +60,11 @@ describe('runStudioAgent: sem chave de API', () => {
     expect(result.text).toContain(templateHint);
   });
 
-  it('o exemplo do SPEC usa a entrada no título', async () => {
-    const result = await runStudioAgent('spec_architect', 'Meu motor de regras', NO_DELAY);
-
-    expect(result.text.startsWith('# SPEC.md: Meu motor de regras')).toBe(true);
-  });
-
-  it('o exemplo do Jira é um JSON válido com a chave do projeto informada', async () => {
-    const result = await runStudioAgent('jira_sync', 'ABC', NO_DELAY);
-
-    const payload = JSON.parse(result.text) as { projectKey: string; issues: { epicLink?: string }[] };
-    expect(payload.projectKey).toBe('ABC');
-    expect(payload.issues.filter(i => i.epicLink).every(i => i.epicLink === 'ABC-101')).toBe(true);
-  });
-
   it('espera o atraso configurado antes de devolver o exemplo', async () => {
     vi.useFakeTimers();
     try {
       let done = false;
-      const pending = runStudioAgent('slicer', 'épico', { fallbackDelayMs: 800 }).then(() => { done = true; });
+      const pending = runStudioAgent('synthesizer', 'notas', { fallbackDelayMs: 800 }).then(() => { done = true; });
 
       await vi.advanceTimersByTimeAsync(799);
       expect(done).toBe(false);

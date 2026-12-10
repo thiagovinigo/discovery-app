@@ -55,6 +55,70 @@ describe('ProjectHubView: projeto novo (E9.0b)', () => {
   });
 });
 
+describe('ProjectHubView: painel de atenção', () => {
+  function projectWithAttention(): DiscoveryProject {
+    return {
+      ...project,
+      activeSessionId: 'sess-ativa',
+      sessions: [
+        {
+          id: 'sess-ativa', title: 'Hoje', date: '09/12/2026', durationSeconds: 0, participants: [],
+          rawTranscript: [], summary: { tldr: '', mainTakeaways: [], actionItems: [], goldenQuotes: [] },
+          liveQuestions: [], painPoints: [], jtbds: [], mindMapNodes: [], mindMapEdges: [], userFlowSteps: []
+        },
+        {
+          id: 'sess-1', title: 'Kickoff', date: '01/12/2026', durationSeconds: 0, participants: [],
+          rawTranscript: [], summary: { tldr: '', mainTakeaways: [], actionItems: [], goldenQuotes: [] },
+          liveQuestions: [{
+            id: 'q1', question: 'Quando foi a última vez que isso aconteceu?', reason: 'Mom Test: fato recente vale mais.',
+            category: 'mom_test', asked: false, timestamp: 'Agora'
+          }],
+          painPoints: [], jtbds: [], mindMapNodes: [], mindMapEdges: [], userFlowSteps: []
+        }
+      ],
+      epics: [{
+        id: 'e1', title: 'Relatórios', objective: 'Dar visibilidade', businessValue: '',
+        status: 'discovery',
+        validation: { status: 'validated', evidences: [] },
+        features: [{
+          id: 'f1', epicId: 'e1', title: 'Exportação', description: '', valueProposition: '', effort: 'S',
+          validation: { status: 'validated', evidences: [] },
+          userStories: [{
+            id: 's1', featureId: 'f1', title: 'Exportar relatório em PDF', asA: 'diretor',
+            iWantTo: 'exportar o relatório', soThat: 'enviar ao conselho',
+            acceptanceCriteria: [], tasks: [],
+            validation: { status: 'contested', evidences: [] }
+          }]
+        }]
+      }],
+      decisionLog: [{
+        id: 'd1', date: '2026-12-01', decision: 'Usar checkout próprio', context: 'Taxa do gateway',
+        driver: 'Financeiro', consequences: 'Mais trabalho de dev', status: 'revisiting'
+      }]
+    };
+  }
+
+  it('mostra o painel com os itens que precisam de atenção e o link navega', () => {
+    const onNavigateToView = vi.fn();
+    render(<ProjectHubView project={projectWithAttention()} onUpdateProject={vi.fn()} onNavigateToView={onNavigateToView} />);
+
+    expect(screen.getByRole('heading', { name: /O que precisa da sua atenção/ })).toBeTruthy();
+    expect(screen.getByText('Exportar relatório em PDF')).toBeTruthy();
+    expect(screen.getByText('Quando foi a última vez que isso aconteceu?')).toBeTruthy();
+    expect(screen.getByText('Usar checkout próprio')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /Usar checkout próprio/ }));
+    expect(onNavigateToView).toHaveBeenCalledWith('documentation');
+  });
+
+  it('sem nada pendente, mostra que está tudo em dia', () => {
+    renderHub();
+
+    expect(screen.getByText('Nada precisando da sua atenção no momento.')).toBeTruthy();
+    expect(screen.queryByText('Exportar relatório em PDF')).toBeNull();
+  });
+});
+
 describe('ProjectHubView: edição', () => {
   it('salva a proposta de valor, a North Star e o público informados', () => {
     const onUpdate = renderHub();

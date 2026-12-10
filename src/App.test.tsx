@@ -1,11 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { App } from './App';
 import { storageService } from './services/storageService';
 
 beforeEach(() => {
   localStorage.clear();
   window.history.replaceState(null, '', '/');
+  Element.prototype.scrollIntoView = vi.fn();
 });
 
 afterEach(() => {
@@ -176,5 +177,159 @@ describe('App: copiloto entrevistador', () => {
 
     await waitFor(() => expect(storageService.getAllProjects()[0].prd.problemStatement).toContain('duas horas por dia'));
     expect(await screen.findByText('Pergunta 2 de 10')).toBeTruthy();
+  });
+});
+
+describe('App: roteamento por hash cobre todas as telas', () => {
+  it('cada hash abre a sua tela e um hash desconhecido cai na tela inicial', async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: /Criar Meu Primeiro Projeto/ }));
+    fireEvent.change(screen.getByLabelText(/Nome do Projeto/), { target: { value: 'Meu produto' } });
+    fireEvent.click(screen.getByRole('button', { name: /Criar e Começar Trabalho/ }));
+    await screen.findByText('Hub do Projeto & Fluxo do PO');
+
+    const routes: Array<[string, 'text' | 'label' | 'region', string]> = [
+      ['projects', 'text', 'Seus Projetos de Discovery & Delivery'],
+      ['project_hub', 'text', 'Hub do Projeto & Fluxo do PO'],
+      ['brain_dashboard', 'text', 'Segundo Cérebro: Centro de Inteligência Cognitiva'],
+      ['live_room', 'text', 'Iniciar primeira sessão'],
+      ['meetings', 'label', 'Histórico de reuniões'],
+      ['backlog', 'text', 'Discovery ao Done Engine'],
+      ['documentation', 'text', 'PRD Vivo'],
+      ['refine', 'text', 'Caminho Feliz vs Exceções'],
+      ['copilot', 'region', 'Chat com a IA'],
+      ['po_space', 'region', 'Chat com a IA'],
+      ['product_audit', 'text', 'Banca Especialista de Auditoria'],
+      ['knowledge_hub', 'text', 'Acervo Ágil & IA: Frameworks, Escala e Métodos'],
+      ['agent_studio', 'text', 'Central de Agentes Especialistas de IA & Material Git'],
+      ['stakeholders', 'label', 'Cadastro de stakeholder'],
+      ['interview', 'label', 'Sua resposta'],
+      ['notes', 'label', 'Nova anotação'],
+      ['agenda', 'label', 'Título da reunião'],
+      ['automation_discovery', 'text', 'Oportunidades Ativas']
+    ];
+    for (const [view, kind, marker] of routes) {
+      window.location.hash = `#/${view}`;
+      const found =
+        kind === 'text'
+          ? await screen.findByText(marker)
+          : kind === 'label'
+            ? await screen.findByLabelText(marker)
+            : await screen.findByRole('region', { name: marker });
+      expect(found, `tela ${view} (marcador "${marker}")`).toBeTruthy();
+      expect(window.location.hash).toBe(`#/${view}`);
+    }
+
+    window.location.hash = '#/tela_que_nao_existe';
+    expect(await screen.findByText('Seus Projetos de Discovery & Delivery')).toBeTruthy();
+  });
+});
+
+describe('App: handlers de projeto na tela inicial', () => {
+  const createProjectNamed = async (name: string, first = false) => {
+    if (first) {
+      fireEvent.click(await screen.findByRole('button', { name: /Criar Meu Primeiro Projeto/ }));
+    } else {
+      // O botão do cabeçalho também se chama "Novo Projeto": o do hero tem id próprio
+      fireEvent.click(document.getElementById('btn-hero-new-project')!);
+    }
+    fireEvent.change(screen.getByLabelText(/Nome do Projeto/), { target: { value: name } });
+    fireEvent.click(screen.getByRole('button', { name: /Criar e Começar Trabalho/ }));
+    await screen.findByText('Hub do Projeto & Fluxo do PO');
+  };
+
+  const goToProjects = async () => {
+    window.location.hash = '#/';
+    await screen.findByText('Seus Projetos de Discovery & Delivery');
+  };
+
+  it('abrir outro projeto na tela inicial troca o projeto ativo e entra no hub dele', async () => {
+    render(<App />);
+    await createProjectNamed('Projeto A', true);
+    await goToProjects();
+    await createProjectNamed('Projeto B');
+    expect(storageService.getActiveProject()?.name).toBe('Projeto B');
+
+    await goToProjects();
+    const idA = storageService.getAllProjects().find(p => p.name === 'Projeto A')!.id;
+    const cardA = document.getElementById(`project-card-${idA}`);
+    expect(cardA).not.toBeNull();
+    fireEvent.click(within(cardA!).getByRole('button', { name: /Entrar no Projeto/ }));
+
+    expect(storageService.getActiveProject()?.name).toBe('Projeto A');
+    expect(await screen.findByText('Hub do Projeto & Fluxo do PO')).toBeTruthy();
+  });
+
+  it('excluir um projeto o remove e a tela inicial volta a ficar vazia', async () => {
+    render(<App />);
+    await createProjectNamed('Projeto A', true);
+    await goToProjects();
+
+    const idA = storageService.getAllProjects().find(p => p.name === 'Projeto A')!.id;
+    const cardA = document.getElementById(`project-card-${idA}`)!;
+    fireEvent.click(within(cardA).getByTitle('Excluir este projeto'));
+    fireEvent.click(within(cardA).getByRole('button', { name: 'Confirmar exclusão' }));
+
+    expect(storageService.getAllProjects()).toEqual([]);
+    expect(await screen.findByText('Nenhum projeto cadastrado')).toBeTruthy();
+  });
+
+  it('apagar todos os projetos limpa tudo e volta a tela inicial vazia', async () => {
+    render(<App />);
+    await createProjectNamed('Projeto A', true);
+    await goToProjects();
+    await createProjectNamed('Projeto B');
+    await goToProjects();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Apagar todos os projetos' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar limpeza total' }));
+
+    expect(storageService.getAllProjects()).toEqual([]);
+    expect(await screen.findByText('Nenhum projeto cadastrado')).toBeTruthy();
+  });
+
+  it('importar um JSON válido cria a cópia importada na lista', async () => {
+    render(<App />);
+    await createProjectNamed('Meu produto', true);
+    const exported = JSON.stringify(storageService.getAllProjects()[0]);
+    await goToProjects();
+
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [new File([exported], 'backup.json', { type: 'application/json' })] } });
+
+    await waitFor(() => expect(storageService.getAllProjects()).toHaveLength(2));
+    expect(storageService.getAllProjects().some(p => p.name === 'Meu produto (importado)')).toBe(true);
+  });
+});
+
+describe('App: migração de mapa legado', () => {
+  it('mapa antigo com nós soltos ganha estrutura em árvore ao abrir o app', async () => {
+    const project = storageService.createNewProject('Meu produto', 'Desc');
+    const session = storageService.createNewSession(project.id, 'Sala');
+    storageService.updateProject(project.id, p => ({
+      ...p,
+      sessions: p.sessions.map(s =>
+        s.id === session.id
+          ? {
+              ...s,
+              mindMapNodes: [
+                { id: 'root', type: 'root', label: project.name, x: 0, y: 0 },
+                { id: 'legado-1', type: 'topic', label: 'Preço', x: 10, y: 10 }
+              ]
+            }
+          : s
+      )
+    }));
+
+    render(<App />);
+    await screen.findByText('Seus Projetos de Discovery & Delivery');
+
+    window.location.hash = '#/project_hub';
+    await screen.findByText('Hub do Projeto & Fluxo do PO');
+
+    await waitFor(() => {
+      const nodes = storageService.getAllProjects()[0].sessions[0].mindMapNodes;
+      expect(nodes.filter(n => n.type !== 'root' && !n.parentId)).toEqual([]);
+    });
   });
 });

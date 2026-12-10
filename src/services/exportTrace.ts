@@ -42,7 +42,8 @@ export function traceLines(item: BacklogMeta): string[] {
   }
 
   if (item.origin) {
-    lines.push(`Origem: ${item.origin.author === 'ai' ? 'IA' : 'usuário'}${item.origin.quote ? ` — "${item.origin.quote}"` : ''}`);
+    const authorLabel = item.origin.author === 'ai' ? 'IA' : item.origin.author === 'local' ? 'regras locais' : 'usuário';
+    lines.push(`Origem: ${authorLabel}${item.origin.quote ? ` — "${item.origin.quote}"` : ''}`);
   }
 
   return lines;

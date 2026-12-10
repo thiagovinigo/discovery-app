@@ -207,14 +207,34 @@ describe('geminiService.analyzeLiveConversation: com chave', () => {
 });
 
 describe('geminiService.generateFullBacklogAndPRD', () => {
-  it('sem chave devolve o backlog de exemplo, marcado como offline e com aviso', async () => {
+  const pain = { id: 'p1', description: 'O fechamento mensal demora três dias em planilhas', severity: 'high' as const, quote: 'O fechamento demora três dias', frequencyScore: 4 };
+  const job = { id: 'j1', context: 'fechar o mês', job: 'fechar o mês sem planilhas', outcome: 'fechar em um dia', frequency: 'mensal' };
+
+  it('sem chave, gera com regras locais a partir das dores reais, sem chamar a IA e sem exemplo', async () => {
+    const result = await geminiService.generateFullBacklogAndPRD('Projeto X', 'texto', [pain], [job]);
+
+    expect(callAIMock).not.toHaveBeenCalled();
+    expect(result.source).toBe('offline');
+    expect(result.error).toBeUndefined();
+    expect(result.epics).toHaveLength(2);
+    expect(result.epics[0].title).toContain('fechamento mensal demora três dias');
+    expect(result.epics[1].title).toContain('fechar o mês sem planilhas');
+    expect(result.prd.problemStatement).toContain('fechamento mensal demora três dias');
+    const serialized = JSON.stringify(result);
+    expect(serialized).not.toContain('Fluxo Principal');
+    expect(serialized).not.toContain('ÉPICO 01');
+    expect(serialized).not.toContain('RICE 120');
+  });
+
+  it('sem chave e sem dores nem JTBDs, não gera nada e diz que falta a chave', async () => {
     const result = await geminiService.generateFullBacklogAndPRD('Projeto X', 'texto', [], []);
 
     expect(callAIMock).not.toHaveBeenCalled();
     expect(result.source).toBe('offline');
+    expect(result.epics).toEqual([]);
+    expect(result.okrs).toEqual([]);
+    expect(result.prd.problemStatement).toBe('');
     expect(result.error).toContain('Nenhuma chave de API');
-    expect(result.epics).toHaveLength(1);
-    expect(result.prd.title).toBe('PRD: Projeto X');
   });
 
   describe('com chave', () => {
@@ -253,22 +273,37 @@ describe('geminiService.generateFullBacklogAndPRD', () => {
       expect(result.prd.title).toBe('PRD: Projeto');
     });
 
-    it('resposta sem épicos cai no backlog de exemplo, com o motivo', async () => {
+    it('resposta da IA sem épicos cai nas regras locais, com o motivo', async () => {
       callAIMock.mockResolvedValue(JSON.stringify({ okrs: [], epics: [], prd: { problemStatement: 'P' } }));
 
-      const result = await geminiService.generateFullBacklogAndPRD('Projeto', 'texto', [], []);
+      const result = await geminiService.generateFullBacklogAndPRD('Projeto', 'texto', [pain], []);
 
       expect(result.source).toBe('offline');
       expect(result.error).toContain('não retornou épicos');
+      expect(result.epics).toHaveLength(1);
+      expect(result.epics[0].title).toContain('fechamento mensal demora três dias');
+      expect(JSON.stringify(result)).not.toContain('Fluxo Principal');
     });
 
-    it('falha da IA cai no backlog de exemplo, com a mensagem de erro', async () => {
+    it('falha da IA cai nas regras locais com as dores, guardando a mensagem de erro', async () => {
+      callAIMock.mockRejectedValue(new Error('sem rede'));
+
+      const result = await geminiService.generateFullBacklogAndPRD('Projeto', 'texto', [pain], [job]);
+
+      expect(result.source).toBe('offline');
+      expect(result.error).toBe('sem rede');
+      expect(result.epics).toHaveLength(2);
+      expect(result.epics[0].title).toContain('fechamento mensal demora três dias');
+    });
+
+    it('falha da IA sem dores não gera nada, só o erro', async () => {
       callAIMock.mockRejectedValue(new Error('sem rede'));
 
       const result = await geminiService.generateFullBacklogAndPRD('Projeto', 'texto', [], []);
 
       expect(result.source).toBe('offline');
       expect(result.error).toBe('sem rede');
+      expect(result.epics).toEqual([]);
     });
 
     it('limita a transcrição enviada a 20 mil caracteres', async () => {

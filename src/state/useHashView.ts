@@ -11,8 +11,7 @@ const VIEW_REGISTRY: Record<AppView, true> = {
   backlog: true,
   documentation: true,
   refine: true,
-  po_space: true,
-  product_audit: true,
+  copilot: true,
   knowledge_hub: true,
   agent_studio: true,
   stakeholders: true,
@@ -31,8 +30,11 @@ const HOME_HASH = '#/';
 export function viewFromHash(hash: string): AppView | null {
   if (hash === '' || hash === '#' || hash === HOME_HASH) return HOME;
   const match = /^#\/([a-z_]+)$/.exec(hash);
-  const name = match?.[1] as AppView | undefined;
-  return name && name in VIEW_REGISTRY ? name : null;
+  const name = match?.[1];
+  if (!name) return null;
+  // Hashes legados das telas fundidas no Copiloto (E6.3): continuam abrindo o Copiloto.
+  if (name === 'po_space' || name === 'product_audit') return 'copilot';
+  return name in VIEW_REGISTRY ? (name as AppView) : null;
 }
 
 export function hashForView(view: AppView): string {

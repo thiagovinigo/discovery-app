@@ -1,12 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSessionActions } from './sessionActions';
 import { storageService } from '../services/storageService';
+import { geminiService } from '../services/geminiService';
 import { appendSegment } from '../services/sessionService';
 import { runAssistant } from '../services/assistantService';
 import { generateMinutesWithAI } from '../services/minutesService';
 import { generateJourneyWithAI } from '../services/journeyService';
 import { generatePrototypeWithAI } from '../services/prototypeService';
-import type { DiscoveryProject, MeetingSession } from '../types/discovery';
+import { loadPendingReview, savePendingReview } from './pendingReviewStore';
+import type { Proposal } from '../services/backlogProposals';
+import type { DiscoveryProject, Epic, MeetingSession } from '../types/discovery';
+
+vi.mock('../services/geminiService', () => ({ geminiService: { generateFullBacklogAndPRD: vi.fn() } }));
 
 vi.mock('../services/assistantService', async importOriginal => {
   const actual = await importOriginal<typeof import('../services/assistantService')>();
@@ -29,6 +34,7 @@ const runAssistantMock = vi.mocked(runAssistant);
 const generateMinutesAIMock = vi.mocked(generateMinutesWithAI);
 const generateJourneyAIMock = vi.mocked(generateJourneyWithAI);
 const generatePrototypeAIMock = vi.mocked(generatePrototypeWithAI);
+const generateMock = vi.mocked(geminiService.generateFullBacklogAndPRD);
 
 const loadProject = (): DiscoveryProject => storageService.getAllProjects()[0];
 const loadSession = (): MeetingSession => loadProject().sessions[0];
@@ -37,6 +43,9 @@ beforeEach(() => {
   localStorage.clear();
   vi.clearAllMocks();
   runAssistantMock.mockResolvedValue(undefined);
+  // Sem chave, a geração real devolveria o mock offline: o padrão aqui é o mesmo, sem pacote automático.
+  generateMock.mockReset();
+  generateMock.mockResolvedValue({ okrs: [], epics: [], prd: {} as never, source: 'offline' } as never);
 });
 
 const setup = () => {
@@ -467,5 +476,188 @@ describe('createSessionActions: mapa, jornada, ata e protótipo (E4.3 parte 3)',
     expect(loadSession().prototype?.source).toBe('ai');
     expect(deps.setGeneratingPrototype).toHaveBeenCalledWith(false);
     expect(deps.showNotice).toHaveBeenCalledWith('success', expect.stringContaining('alta fidelidade'));
+  });
+});
+
+describe('createSessionActions: encerrar gera o pacote de propostas (E8.4)', () => {
+  /** Épico novo que a IA devolveria para a reunião, com uma história. */
+  const generatedEpic = (): Epic => ({
+    id: 'e-gen-1',
+    title: 'Relatórios automáticos',
+    objective: 'Automatizar o fechamento',
+    businessValue: 'Menos retrabalho',
+    status: 'discovery',
+    features: [
+      {
+        id: 'f-gen-1',
+        epicId: 'e-gen-1',
+        title: 'Fechamento guiado',
+        description: 'Fluxo guiado de fechamento',
+        valueProposition: 'Fecha sem planilha',
+        effort: 'M',
+        userStories: [
+          {
+            id: 's-gen-1',
+            featureId: 'f-gen-1',
+            title: 'Fechar o mês sem planilha',
+            asA: 'analista',
+            iWantTo: 'fechar o mês',
+            soThat: 'ganhar tempo',
+            acceptanceCriteria: [
+              { id: 'ac-1', scenario: 'Fechamento', given: 'que estou no fechamento', when: 'confirmo o lote', then: 'o mês fecha' }
+            ],
+            tasks: [],
+            storyPoints: 3
+          }
+        ]
+      }
+    ]
+  });
+
+  const aiResult = () => ({ okrs: [], epics: [generatedEpic()], prd: loadProject().prd, source: 'ai' as const });
+
+  it('encerrar com falas gera o pacote para revisão, sem mudar o backlog nem abrir a tela', async () => {
+    setup();
+    seedSegment('decidimos adiar o lançamento para março');
+    const { handleChangeSessionType } = actions();
+    handleChangeSessionType(loadSession().id, 'discovery');
+    generateMock.mockResolvedValue(aiResult() as never);
+    const { handleEndMeeting, deps } = actions();
+
+    await handleEndMeeting();
+
+    expect(loadSession().minutes).toBeDefined();
+    expect(loadProject().epics).toEqual([]);
+    expect(deps.setPendingReview).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projectId: loadProject().id,
+        sessionId: loadSession().id,
+        type: 'discovery',
+        proposals: [expect.objectContaining({ kind: 'add', level: 'epic', label: 'Relatórios automáticos' })]
+      })
+    );
+    expect(deps.openBacklog).not.toHaveBeenCalled();
+    expect(deps.showNotice).toHaveBeenCalledWith('success', expect.stringContaining('Reunião encerrada'));
+    expect(deps.showNotice).toHaveBeenCalledWith('info', expect.stringContaining('1 proposta(s)'));
+  });
+
+  it('encerrar sem falas não quebra e não cria pacote vazio', async () => {
+    setup();
+    const { handleEndMeeting, deps } = actions();
+
+    await handleEndMeeting();
+
+    expect(loadSession().minutes).toBeDefined();
+    expect(generateMock).not.toHaveBeenCalled();
+    expect(deps.setPendingReview).not.toHaveBeenCalled();
+    expect(deps.showNotice).toHaveBeenCalledWith('success', expect.stringContaining('Reunião encerrada'));
+  });
+
+  it('pacote manual existente não é duplicado nem sobrescrito', async () => {
+    setup();
+    seedSegment('decidimos adiar o lançamento para março');
+    const manual: Proposal = {
+      id: 'add:epic:root:manual',
+      kind: 'add',
+      level: 'epic',
+      label: 'Manual',
+      item: generatedEpic()
+    };
+    savePendingReview({ projectId: loadProject().id, sessionId: 'manual', type: 'discovery', proposals: [manual] });
+    generateMock.mockResolvedValue(aiResult() as never);
+    const { handleEndMeeting, deps } = actions();
+
+    await handleEndMeeting();
+
+    expect(loadSession().minutes).toBeDefined();
+    expect(generateMock).not.toHaveBeenCalled();
+    expect(deps.setPendingReview).not.toHaveBeenCalled();
+    expect(loadPendingReview()).toEqual({ projectId: loadProject().id, sessionId: 'manual', type: 'discovery', proposals: [manual] });
+  });
+
+  it('falha na geração não quebra o encerramento', async () => {
+    setup();
+    seedSegment('decidimos adiar o lançamento para março');
+    generateMock.mockRejectedValue(new Error('sem rede'));
+    const { handleEndMeeting, deps } = actions();
+
+    await expect(handleEndMeeting()).resolves.toBeUndefined();
+
+    expect(loadSession().minutes).toBeDefined();
+    expect(deps.setPendingReview).not.toHaveBeenCalled();
+    expect(deps.showNotice).toHaveBeenCalledWith('success', expect.stringContaining('Reunião encerrada'));
+  });
+
+  it('geração offline não cria pacote com conteúdo de exemplo', async () => {
+    setup();
+    seedSegment('decidimos adiar o lançamento para março');
+    generateMock.mockResolvedValue({ ...aiResult(), source: 'offline', error: 'cota excedida' } as never);
+    const { handleEndMeeting, deps } = actions();
+
+    await handleEndMeeting();
+
+    expect(loadSession().minutes).toBeDefined();
+    expect(deps.setPendingReview).not.toHaveBeenCalled();
+  });
+
+  it('o pacote carrega o tipo da sessão encerrada', async () => {
+    setup();
+    seedSegment('decidimos adiar o lançamento para março');
+    const { handleChangeSessionType } = actions();
+    handleChangeSessionType(loadSession().id, 'alignment');
+    generateMock.mockResolvedValue(aiResult() as never);
+    const { handleEndMeeting, deps } = actions();
+
+    await handleEndMeeting();
+
+    expect(deps.setPendingReview).toHaveBeenCalledWith(expect.objectContaining({ type: 'alignment' }));
+  });
+});
+
+describe('createSessionActions: relato de bug (E4.3 resto)', () => {
+  it('relatar bug de uma fala de dor registra como crítico com a evidência e avisa', () => {
+    setup();
+    const { handleReportBug, deps } = actions();
+
+    handleReportBug({
+      id: 'seg-1',
+      speaker: 'Usuário / Stakeholder',
+      text: 'O sistema apaga o pedido quando clico em salvar.',
+      timestamp: '10:00',
+      isFinal: true,
+      highlightType: 'pain'
+    });
+
+    const bugs = loadProject().bugReports ?? [];
+    expect(bugs).toHaveLength(1);
+    expect(bugs[0]).toMatchObject({
+      severity: 'critical',
+      quote: 'O sistema apaga o pedido quando clico em salvar.',
+      sessionTitle: 'Entrevista',
+      status: 'open'
+    });
+    expect(deps.refresh).toHaveBeenCalled();
+    expect(deps.showNotice).toHaveBeenCalledWith('success', expect.stringContaining('Bug de Produção'));
+  });
+
+  it('fala longa vira título truncado e fala comum vira severidade alta', () => {
+    setup();
+    const { handleReportBug } = actions();
+    const longText = 'x'.repeat(80);
+
+    handleReportBug({ id: 'seg-2', speaker: 'Usuário / Stakeholder', text: longText, timestamp: '10:01', isFinal: true });
+
+    expect(loadProject().bugReports![0].title).toBe(`${'x'.repeat(67)}...`);
+    expect(loadProject().bugReports![0].severity).toBe('high');
+  });
+
+  it('sem sala ativa não faz nada', () => {
+    setup();
+    const { handleReportBug, deps } = actions({ session: undefined });
+
+    handleReportBug({ id: 'seg-3', speaker: 'Usuário / Stakeholder', text: 'Travou.', timestamp: '10:02', isFinal: true });
+
+    expect(loadProject().bugReports ?? []).toEqual([]);
+    expect(deps.refresh).not.toHaveBeenCalled();
   });
 });

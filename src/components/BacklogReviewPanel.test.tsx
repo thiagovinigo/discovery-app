@@ -100,4 +100,17 @@ describe('BacklogReviewPanel', () => {
 
     expect(screen.getByText(/em "Exportar PDF"/)).toBeTruthy();
   });
+
+  it('pacote offline diz que veio das regras locais, não da IA', () => {
+    render(<BacklogReviewPanel proposals={[addStory]} onApply={vi.fn()} onDiscard={vi.fn()} source="offline" />);
+
+    expect(screen.getByText(/regras locais/)).toBeTruthy();
+    expect(screen.queryByText(/a IA propõe/)).toBeNull();
+  });
+
+  it('sem origem, mantém o título de IA como antes', () => {
+    renderPanel([addStory]);
+
+    expect(screen.getByText(/a IA propõe/)).toBeTruthy();
+  });
 });

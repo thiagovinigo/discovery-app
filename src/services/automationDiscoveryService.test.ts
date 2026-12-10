@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_INTERVIEW_CHECKLIST,
   INTERVIEW_SCRIPT_40_QUESTIONS,
@@ -15,6 +15,7 @@ import {
   extractAutomationDiscoveryOffline,
   extractAutomationDiscoveryWithAI,
   generateExecutiveReadoutMarkdown,
+  getAutomationDiscoveryAiCaller,
   initAutomationDiscovery,
   parseSpokenVolumeAndMinutes,
   proposeAutomationOpportunitiesToBacklog,
@@ -25,7 +26,80 @@ import {
   updateDiscoveryPremises,
   validatePremisesWeights
 } from './automationDiscoveryService';
+import { callAI } from './aiClient';
+import { storageService } from './storageService';
 import type { DiscoveryProject, MeetingSession } from '../types/discovery';
+
+vi.mock('./aiClient', async importOriginal => {
+  const actual = await importOriginal<typeof import('./aiClient')>();
+  return { ...actual, callAI: vi.fn() };
+});
+
+const callAIMock = vi.mocked(callAI);
+
+beforeEach(() => {
+  localStorage.clear();
+  callAIMock.mockReset();
+});
+
+describe('getAutomationDiscoveryAiCaller (E5.2)', () => {
+  it('sem chave, devolve undefined e não chama a IA', () => {
+    expect(getAutomationDiscoveryAiCaller()).toBeUndefined();
+    expect(callAIMock).not.toHaveBeenCalled();
+  });
+
+  it('com chave OpenAI, roteia system/user/temperature para callAI com provider, chave e modelo do storage', async () => {
+    storageService.setApiKey('sk-teste-123');
+    callAIMock.mockResolvedValue('resposta da IA');
+
+    const caller = getAutomationDiscoveryAiCaller();
+    expect(caller).toBeTypeOf('function');
+    await expect(caller!('SYS', 'USR', 0.7)).resolves.toBe('resposta da IA');
+
+    expect(callAIMock).toHaveBeenCalledTimes(1);
+    expect(callAIMock).toHaveBeenCalledWith({
+      provider: 'openai',
+      apiKey: 'sk-teste-123',
+      model: 'gpt-4o-mini',
+      systemPrompt: 'SYS',
+      userPrompt: 'USR',
+      temperature: 0.7
+    });
+  });
+
+  it('sem temperature, repassa undefined (o padrão fica com o callAI)', async () => {
+    storageService.setApiKey('sk-teste-123');
+    callAIMock.mockResolvedValue('ok');
+
+    const caller = getAutomationDiscoveryAiCaller();
+    await caller!('SYS', 'USR');
+
+    expect(callAIMock).toHaveBeenCalledWith(
+      expect.objectContaining({ systemPrompt: 'SYS', userPrompt: 'USR', temperature: undefined })
+    );
+  });
+
+  it('com provedor Gemini, usa a chave e o modelo Gemini do storage', async () => {
+    storageService.setAiProvider('gemini');
+    storageService.setGeminiApiKey('chave-gemini-teste');
+    callAIMock.mockResolvedValue('ok');
+
+    const caller = getAutomationDiscoveryAiCaller();
+    await caller!('SYS', 'USR');
+
+    expect(callAIMock).toHaveBeenCalledWith(
+      expect.objectContaining({ provider: 'gemini', apiKey: 'chave-gemini-teste', model: 'gemini-2.5-flash' })
+    );
+  });
+
+  it('propaga o erro do callAI sem engolir', async () => {
+    storageService.setApiKey('sk-teste-123');
+    callAIMock.mockRejectedValue(new Error('falha na IA'));
+
+    const caller = getAutomationDiscoveryAiCaller();
+    await expect(caller!('SYS', 'USR')).rejects.toThrow('falha na IA');
+  });
+});
 
 describe('automationDiscoveryService (Épico E13)', () => {
   it('inicializa com 17 itens no checklist, 40 perguntas no roteiro 2h e 22 perguntas na ficha de processo', () => {

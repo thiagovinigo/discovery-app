@@ -43,7 +43,7 @@ export const RefineView: React.FC<RefineViewProps> = ({
   // Estado do Fatiador de Histórias
   const [selectedStoryId, setSelectedStoryId] = useState<string>(allStories[0]?.story.id || '');
   const [customStoryText, setCustomStoryText] = useState<string>('');
-  const [slicingStrategy, setSlicingStrategy] = useState<'workflow' | 'crud' | 'rules' | 'variations'>('workflow');
+  const [slicingStrategy, setSlicingStrategy] = useState<'workflow' | 'crud' | 'rules' | 'variations' | 'spidr'>('workflow');
   const [slicingResult, setSlicingResult] = useState<string | null>(null);
   const [isSlicing, setIsSlicing] = useState<boolean>(false);
   const [slicingError, setSlicingError] = useState<string | null>(null);
@@ -66,7 +66,10 @@ export const RefineView: React.FC<RefineViewProps> = ({
       workflow: 'Caminho Feliz vs Caminhos Alternativos e Tratamento de Exceções.',
       crud: 'Operações Incrementais (ex: primeiro criar/visualizar básico, depois editar, depois auditoria/exclusão).',
       rules: 'Regras de Negócio Básicas (MVP com regras padrão) vs Regras Complexas (customizações e tolerâncias).',
-      variations: 'Variações de Dados / Canais (ex: primeiro fluxo para formato padrão, depois formatos secundários).'
+      variations: 'Variações de Dados / Canais (ex: primeiro fluxo para formato padrão, depois formatos secundários).',
+      // Método SPIDR (Mike Cohn) + PBB, vindo do antigo Story Slicer do Studio (E6.2): o fatiamento SPIDR
+      // vive só aqui, no `refine`.
+      spidr: 'Método SPIDR (Spike, Path, Interface, Data, Rules de Mike Cohn) + PBB (Product Backlog Building): fatie em 3 a 4 histórias verticais, uma por dimensão SPIDR que fizer sentido (caminho principal, regra, dado/interface), cada uma no padrão INVEST.'
     }[slicingStrategy];
 
     const prompt = `Você é um Agile Coach especialista em Fatiamento Vertical de Histórias de Usuário (Vertical Slicing / Richard Lawrence / Humanizing Work).
@@ -310,6 +313,22 @@ Para cada fatia gerada, forneça estritamente no padrão:
                 >
                   <strong>Variações de Dados</strong>
                   <span style={{ fontSize: '0.68rem', color: 'var(--text-dim)', display: 'block' }}>Formatos mais frequentes</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setSlicingStrategy('spidr')}
+                  className="btn btn-secondary"
+                  style={{
+                    fontSize: '0.75rem',
+                    textAlign: 'left',
+                    padding: '8px',
+                    borderColor: slicingStrategy === 'spidr' ? 'var(--primary)' : undefined,
+                    background: slicingStrategy === 'spidr' ? 'rgba(99, 102, 241, 0.2)' : undefined
+                  }}
+                >
+                  <strong>SPIDR (Paths, Rules, Data)</strong>
+                  <span style={{ fontSize: '0.68rem', color: 'var(--text-dim)', display: 'block' }}>Mike Cohn + PBB, 3 a 4 histórias</span>
                 </button>
               </div>
             </div>

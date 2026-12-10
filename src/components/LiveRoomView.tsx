@@ -69,6 +69,8 @@ export interface LiveRoomViewProps {
   activeRightTab?: RightTab;
   onChangeRightTab?: (tab: RightTab) => void;
   isRecording: boolean;
+  /** Como a fala está sendo transcrita (Realtime via OpenAI ou o modo normal); omitido até o App repassar. */
+  transcriptionMode?: 'realtime' | 'standard' | null;
   isFocusMode: boolean;
   isInformalChatMode: boolean;
   autoUpdateInterval: number;
@@ -124,6 +126,7 @@ export const LiveRoomView: React.FC<LiveRoomViewProps> = ({
   activeRightTab: controlledTab,
   onChangeRightTab,
   isRecording,
+  transcriptionMode,
   isFocusMode,
   isInformalChatMode,
   autoUpdateInterval,
@@ -264,6 +267,22 @@ export const LiveRoomView: React.FC<LiveRoomViewProps> = ({
             >
               <Keyboard size={13} /> Atalhos
             </button>
+            {isRecording && transcriptionMode === 'realtime' && (
+              <span
+                style={{
+                  fontSize: '0.72rem',
+                  fontWeight: 700,
+                  color: '#38bdf8',
+                  background: 'rgba(56, 189, 248, 0.12)',
+                  border: '1px solid rgba(56, 189, 248, 0.4)',
+                  padding: '4px 10px',
+                  borderRadius: '999px'
+                }}
+                title="Transcrição em fluxo via OpenAI Realtime (WebRTC). Se a conexão cair, a sala continua no modo normal."
+              >
+                Transcrição em tempo real
+              </span>
+            )}
           </div>
 
           <button

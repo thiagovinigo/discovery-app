@@ -40,7 +40,7 @@ export function invalidate<T extends BacklogMeta>(item: T, at: string): T {
 /** Registra de onde o item veio. Quem já tem origem a mantém. */
 export function stampOrigin<T extends BacklogMeta>(
   item: T,
-  origin: { author: 'ai' | 'user'; sessionId?: string; quote?: string; timestamp?: string },
+  origin: { author: 'ai' | 'user' | 'local'; sessionId?: string; quote?: string; timestamp?: string },
   createdAt: string
 ): T {
   if (item.origin) return item;

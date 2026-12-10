@@ -122,6 +122,15 @@ describe('suggestTopicQuestions', () => {
     expect(first.question).toMatch(/último caso|caso real/i);
   });
 
+  it('grava relógio real e fala de origem, nunca "Agora"', () => {
+    const [first] = suggestTopicQuestions(topicSession());
+
+    expect(first.timestamp).not.toBe('Agora');
+    expect(() => new Date(first.timestamp)).not.toThrow();
+    expect(new Date(first.timestamp).getTime()).not.toBeNaN();
+    expect(first.sourceText).toBe('O cadastro de fornecedores é um problema');
+  });
+
   it('não pergunta o que a conversa já respondeu', () => {
     const s = session([
       talk('O cadastro de fornecedores é um problema'),

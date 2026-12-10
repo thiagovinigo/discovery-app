@@ -337,6 +337,9 @@ export function assistOffline(
       output = { ...output, probes: [focusProbe, ...output.probes].slice(0, MAX_PROBES) };
     }
   }
+  // O filtro de qualidade vale também offline, em todos os modos: nenhuma pergunta subjetiva sai daqui,
+  // seja ela fixa (deepProbes/refinementProbes) ou de foco. Entrevista e alinhamento não devolvem perguntas.
+  if (output.probes) output = { ...output, probes: filterQuestions(output.probes) };
   return output;
 }
 
@@ -391,8 +394,9 @@ function parseAiOutput(mode: MeetingType, parsed: any): Pick<AssistantOutput, 'a
   const valid: AssistantProbe[] = (Array.isArray(parsed?.probes) ? parsed.probes : [])
     .map((p: any) => ({ question: asText(p?.question), why: asText(p?.why), target: p?.target }))
     .filter((p: AssistantProbe) => p.question && (p.target === 'prd' || p.target === 'spec'));
-  // Tira as perguntas subjetivas (hipotéticas, de opinião, indutivas) que a IA ainda assim devolver
-  const probes = (mode === 'discovery' ? filterQuestions(valid) : valid).slice(0, MAX_PROBES);
+  // Tira as perguntas subjetivas (hipotéticas, de opinião, indutivas) que a IA ainda assim devolver, em
+  // qualquer modo que devolva perguntas (discovery e refinamento).
+  const probes = filterQuestions(valid).slice(0, MAX_PROBES);
   return { probes };
 }
 

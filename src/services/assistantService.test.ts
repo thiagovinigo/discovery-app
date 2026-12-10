@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { storageService } from './storageService';
 import { appendSegment } from './sessionService';
 import { callAI } from './aiClient';
+import { reviewQuestion } from './interviewQuestionService';
 import {
   assist,
   assistOffline,
@@ -305,6 +306,78 @@ describe('controle do assistente na sala', () => {
   it('devolve undefined para projeto ou sala que não existem', async () => {
     expect(await runAssistant('nao-existe', sessionId, { force: true })).toBeUndefined();
     expect(await runAssistant(projectId, 'nao-existe', { force: true })).toBeUndefined();
+  });
+});
+
+describe('filtro de qualidade em todos os modos (item 5)', () => {
+  beforeEach(() => {
+    storageService.setApiKey('sk-teste');
+  });
+
+  it('refinamento com IA: tira pergunta hipotética e indutiva, mantém a pergunta sobre fato', async () => {
+    callAIMock.mockResolvedValue(JSON.stringify({ probes: [
+      { question: 'Você usaria uma solução que fizesse isso sozinho?', why: 'x', target: 'spec' },
+      { question: 'Você não acha que seria bom dividir isso?', why: 'x', target: 'spec' },
+      { question: 'Qual foi a última vez que isso travou? Quanto tempo levou para resolver?', why: 'x', target: 'spec' }
+    ] }));
+
+    const out = await assist('refinement', load(), [seg('1', 'texto')], []);
+
+    expect(out.probes?.map(p => p.question)).toEqual([
+      'Qual foi a última vez que isso travou? Quanto tempo levou para resolver?'
+    ]);
+  });
+
+  it('discovery com IA: tira pergunta de opinião, mantém a pergunta sobre fato', async () => {
+    callAIMock.mockResolvedValue(JSON.stringify({ probes: [
+      { question: 'O que você acha do processo atual?', why: 'x', target: 'prd' },
+      { question: 'Como vocês resolveram isso na última vez?', why: 'x', target: 'prd' }
+    ] }));
+
+    const out = await assist('discovery', load(), [seg('1', 'texto')], []);
+
+    expect(out.probes?.map(p => p.question)).toEqual(['Como vocês resolveram isso na última vez?']);
+  });
+
+  it('se a IA devolver só perguntas ruins, a sala não fica vazia (fallback do filtro)', async () => {
+    callAIMock.mockResolvedValue(JSON.stringify({ probes: [
+      { question: 'Você usaria isso?', why: 'x', target: 'spec' }
+    ] }));
+
+    const out = await assist('refinement', load(), [seg('1', 'texto')], []);
+
+    expect(out.probes?.map(p => p.question)).toEqual(['Você usaria isso?']);
+  });
+
+  it('entrevista com IA: as respostas não passam pelo filtro de perguntas, pois não são sugestões', async () => {
+    callAIMock.mockResolvedValue(JSON.stringify({ answers: [
+      { question: 'Você usaria isso?', answer: 'Ainda não há dado registrado.', example: 'Exemplo ilustrativo: x' }
+    ] }));
+
+    const out = await assist('interview', load(), [seg('1', 'Você usaria isso?')], []);
+
+    expect(out.answers).toHaveLength(1);
+    expect(out.answers?.[0].question).toBe('Você usaria isso?');
+  });
+
+  it('offline: nenhuma pergunta sai com problema duro, em discovery, refinamento ou com foco', () => {
+    const p = load();
+    const segments = [
+      seg('1', 'O problema é a planilha, uma integração com o sistema, a regra sempre falha, o perfil de acesso, o cadastro, o volume por dia, o erro de auditoria'),
+      seg('2', 'O prazo está apertado e o orçamento curto')
+    ];
+    const hard = (question: string) =>
+      reviewQuestion(question).issues.filter(i => ['hipotetica', 'indutiva', 'opiniao', 'composta'].includes(i.code));
+
+    for (const mode of ['discovery', 'refinement'] as const) {
+      const probes = assistOffline(mode, p, segments).probes ?? [];
+      expect(probes.length).toBeGreaterThan(0);
+      for (const probe of probes) expect(hard(probe.question), probe.question).toEqual([]);
+    }
+
+    const withFocus = assistOffline('discovery', p, segments, [], 'fechamento do mês').probes ?? [];
+    expect(withFocus[0].question).toContain('fechamento do mês');
+    for (const probe of withFocus) expect(hard(probe.question), probe.question).toEqual([]);
   });
 });
 

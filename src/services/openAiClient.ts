@@ -128,8 +128,7 @@ export async function createRealtimeTranscriptionSession(
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`,
-      'OpenAI-Beta': 'realtime=v1'
+      Authorization: `Bearer ${apiKey}`
     },
     body: JSON.stringify({
       input_audio_transcription: {

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { DiscoveryProject } from '../types/discovery';
+import { AttentionPanel } from './AttentionPanel';
 import {
   Rocket,
   Target,
@@ -245,6 +246,9 @@ export const ProjectHubView: React.FC<ProjectHubViewProps> = ({
             </div>
           </div>
         </section>
+
+        {/* O que precisa da atenção do PO (hipóteses, contestações, perguntas e decisões em aberto) */}
+        <AttentionPanel project={project} onNavigateToView={onNavigateToView} />
 
         {/* Row 1: Product Pitch & Vision */}
         <div className="glass-card" style={{ padding: '20px', borderLeft: '4px solid var(--primary)' }}>

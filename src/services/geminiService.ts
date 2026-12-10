@@ -1,6 +1,7 @@
 import { storageService } from './storageService';
 import { callAI, parseJsonLoose } from './aiClient';
-import { heuristicAnalysis, mockBacklogAndPRD } from './ai/heuristics';
+import { heuristicAnalysis } from './ai/heuristics';
+import { buildOfflineBacklog } from './offlineBacklog';
 import { normalizeEpics, normalizeOkrs, normalizePrd } from './ai/normalizers';
 import { BACKLOG_SYSTEM_PROMPT, LIVE_ANALYSIS_SYSTEM_PROMPT } from './ai/prompts';
 import { filterQuestions } from './interviewQuestionService';
@@ -103,11 +104,17 @@ export const geminiService = {
     const model = storageService.getModel();
     const provider = storageService.getAiProvider();
 
+    // Sem chave, as propostas vêm das dores e JTBDs reais da reunião, com regras locais (offlineBacklog).
+    // Sem dores nem JTBDs para derivar, nada é gerado: nenhum conteúdo de exemplo entra no backlog ou no PRD.
     if (!apiKey) {
+      const offline = buildOfflineBacklog({ projectContext, transcript: allTranscripts, painPoints, jtbds });
       return {
-        ...mockBacklogAndPRD(projectContext),
+        ...offline,
         source: 'offline',
-        error: 'Nenhuma chave de API configurada: exibindo backlog de exemplo.'
+        error:
+          offline.epics.length === 0
+            ? 'Nenhuma chave de API configurada e nenhuma dor ou JTBD na reunião para gerar propostas com regras locais. Configure a chave para gerar com IA, ou registre dores e JTBDs na sala.'
+            : undefined
       };
     }
 
@@ -129,8 +136,10 @@ export const geminiService = {
       return { okrs: normalizeOkrs(parsed.okrs), epics, prd, source: 'ai' };
     } catch (e: unknown) {
       console.error('Falha na geração do backlog com IA:', e);
+      // A falha não aplica exemplo: as propostas vêm das dores e JTBDs reais, com regras locais.
+      const offline = buildOfflineBacklog({ projectContext, transcript: allTranscripts, painPoints, jtbds });
       return {
-        ...mockBacklogAndPRD(projectContext),
+        ...offline,
         source: 'offline',
         error: errorMessage(e, 'Erro inesperado ao gerar o backlog.')
       };

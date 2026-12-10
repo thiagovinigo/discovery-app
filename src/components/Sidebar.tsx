@@ -11,7 +11,6 @@ import {
   History,
   Scissors,
   Sparkles,
-  ShieldCheck,
   GitBranch,
   ArrowLeft,
   CalendarClock,
@@ -30,8 +29,7 @@ export type AppView =
   | 'backlog'
   | 'documentation'
   | 'refine'
-  | 'po_space'
-  | 'product_audit'
+  | 'copilot'
   | 'knowledge_hub'
   | 'agent_studio'
   | 'stakeholders'
@@ -89,8 +87,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       title: 'Análise',
       items: [
         { id: 'automation_discovery', label: 'Discovery IA & Automação', icon: <Workflow size={16} />, badge: '10 Abas', highlight: true },
-        { id: 'brain_dashboard', label: 'Segundo Cérebro (C.O.D.E.)', icon: <Brain size={16} /> },
-        { id: 'product_audit', label: 'Banca Validadora PM/UX', icon: <ShieldCheck size={16} /> }
+        { id: 'brain_dashboard', label: 'Segundo Cérebro (C.O.D.E.)', icon: <Brain size={16} /> }
       ]
     },
     {
@@ -106,7 +103,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       title: 'Entrega',
       items: [
         { id: 'documentation', label: 'PRD Vivo & SPEC.md (IA)', icon: <FileText size={16} /> },
-        { id: 'agent_studio', label: 'Hub de Agentes & Git', icon: <Bot size={16} />, badge: '6 IAs' }
+        { id: 'agent_studio', label: 'Hub de Agentes & Git', icon: <Bot size={16} />, badge: '3 IAs' }
       ]
     },
     {
@@ -114,7 +111,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       title: 'Copiloto & Biblioteca',
       items: [
         { id: 'interview', label: 'Copiloto me entrevista', icon: <MessageCircle size={16} /> },
-        { id: 'po_space', label: 'Espaço do PO (IA Copilot)', icon: <Sparkles size={16} /> },
+        { id: 'copilot', label: 'Copiloto (Chat & Banca)', icon: <Sparkles size={16} /> },
         { id: 'knowledge_hub', label: 'Acervo de Métodos Ágeis', icon: <BookOpen size={16} /> }
       ]
     }

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { storageService } from '../services/storageService';
 import { geminiService } from '../services/geminiService';
+import { buildOfflineBacklog } from '../services/offlineBacklog';
 import { changeWithSnapshot } from '../services/backlogHistoryService';
 import { createBacklogActions } from './backlogActions';
 import type { BacklogActionsDeps } from './backlogActions';
@@ -162,7 +163,7 @@ describe('revisão do que a IA propôs', () => {
     actions.handleApplyReview([addEpic.id]);
 
     expect(load().epics).toHaveLength(1);
-    expect(load().backlogHistory?.[0].label).toBe('Aplicou 1 proposta(s) da IA');
+    expect(load().backlogHistory?.[0].label).toBe('Aplicou 1 proposta(s) da revisão do backlog');
     expect(deps.setPendingReview).toHaveBeenCalledWith(null);
     expect(deps.showNotice).toHaveBeenCalledWith('success', '1 de 1 proposta(s) aplicada(s) ao backlog.');
   });
@@ -173,6 +174,14 @@ describe('revisão do que a IA propôs', () => {
     actions.handleApplyReview([]);
 
     expect(load().epics).toHaveLength(0);
+  });
+
+  it('pacote offline aplica com origem de regras locais, não de IA', () => {
+    const { actions } = setup({ pendingReview: { ...pending(), source: 'offline' } });
+
+    actions.handleApplyReview([addEpic.id]);
+
+    expect(load().epics[0].origin?.author).toBe('local');
   });
 
   it('sem pacote pendente, não faz nada', () => {
@@ -228,15 +237,19 @@ describe('gerar propostas com a IA', () => {
     expect(generateMock.mock.calls[0][1]).toBe('Usuário / Stakeholder: Só esta');
   });
 
-  it('falha da IA com chave configurada não gera pacote nem mexe no backlog', async () => {
+  it('falha da IA sem dores na reunião não gera pacote nem mexe no backlog ou no PRD', async () => {
     storageService.setApiKey('sk-teste');
-    generateMock.mockResolvedValue({ okrs: [], epics: [epicWith([story()])], prd: load().prd, source: 'offline', error: 'cota excedida' } as never);
+    const prdBefore = load().prd;
+    generateMock.mockResolvedValue({ okrs: [], epics: [], prd: prdBefore, source: 'offline', error: 'cota excedida' } as never);
     const { actions, deps } = setup();
 
     await actions.handleGenerateBacklogWithAI();
 
     expect(deps.showNotice).toHaveBeenCalledWith('error', 'cota excedida');
     expect(deps.setPendingReview).not.toHaveBeenCalled();
+    expect(deps.openBacklog).not.toHaveBeenCalled();
+    expect(load().prd).toEqual(prdBefore);
+    expect(load().epics).toEqual([]);
     expect(deps.setIsGenerating).toHaveBeenLastCalledWith(false);
   });
 
@@ -260,5 +273,144 @@ describe('gerar propostas com a IA', () => {
 
     expect(deps.showNotice).toHaveBeenCalledWith('error', 'sem rede');
     expect(deps.setIsGenerating).toHaveBeenLastCalledWith(false);
+  });
+});
+
+describe('gerar propostas sem chave (regras locais, sem exemplo)', () => {
+  const pain = {
+    id: 'p1',
+    description: 'O fechamento mensal demora três dias em planilhas',
+    severity: 'high' as const,
+    quote: 'O fechamento demora três dias',
+    frequencyScore: 4
+  };
+  const offlineResult = () => ({
+    ...buildOfflineBacklog({ projectContext: 'Projeto - Descrição', transcript: '', painPoints: [pain], jtbds: [] }),
+    source: 'offline' as const
+  });
+
+  it('cria o pacote de revisão com as propostas derivadas da dor, sem tocar o backlog', async () => {
+    generateMock.mockResolvedValue(offlineResult() as never);
+    const { actions, deps } = setup();
+
+    await actions.handleGenerateBacklogWithAI();
+
+    expect(load().epics).toEqual([]);
+    expect(deps.setPendingReview).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projectId,
+        proposals: [expect.objectContaining({ kind: 'add', level: 'epic', label: expect.stringContaining('fechamento mensal') })]
+      })
+    );
+    expect(JSON.stringify(vi.mocked(deps.setPendingReview).mock.calls[0][0])).not.toContain('Fluxo Principal');
+    expect(deps.openBacklog).toHaveBeenCalled();
+    expect(deps.showNotice).toHaveBeenCalledWith('info', expect.stringContaining('regras locais'));
+    expect(deps.showNotice).toHaveBeenCalledWith('info', expect.stringContaining('sem IA'));
+    expect(deps.setIsGenerating).toHaveBeenLastCalledWith(false);
+  });
+
+  it('o pacote offline carrega a origem para a revisão e para o carimbo', async () => {
+    generateMock.mockResolvedValue(offlineResult() as never);
+    const { actions, deps } = setup();
+
+    await actions.handleGenerateBacklogWithAI();
+
+    expect(deps.setPendingReview).toHaveBeenCalledWith(expect.objectContaining({ source: 'offline' }));
+  });
+
+  it('preenche só o problema do PRD com a dor real e não toca os outros campos', async () => {
+    // Público-alvo escrito pelo usuário (entrevista) para provar que o caminho offline não o apaga
+    storageService.updateProject(projectId, p => ({ ...p, prd: { ...p.prd, targetAudience: 'Gerentes financeiros' } }));
+    generateMock.mockResolvedValue(offlineResult() as never);
+    const { actions } = setup({ project: load() });
+
+    await actions.handleGenerateBacklogWithAI();
+
+    const prd = load().prd;
+    expect(prd.problemStatement).toContain('fechamento mensal demora três dias');
+    expect(prd.targetAudience).toBe('Gerentes financeiros');
+    expect(prd.title).toBe('PRD: Projeto');
+    expect(prd.valueProposition).toBe('');
+  });
+
+  it('sem nada para derivar, avisa e não cria pacote, não abre o backlog nem toca o PRD', async () => {
+    const prdBefore = load().prd;
+    generateMock.mockResolvedValue({
+      okrs: [],
+      epics: [],
+      prd: { ...prdBefore, problemStatement: '' },
+      source: 'offline',
+      error: 'Nenhuma chave de API configurada e nenhuma dor ou JTBD na reunião.'
+    } as never);
+    const { actions, deps } = setup();
+
+    await actions.handleGenerateBacklogWithAI();
+
+    expect(deps.showNotice).toHaveBeenCalledWith('error', expect.stringContaining('Nenhuma chave de API'));
+    expect(deps.setPendingReview).not.toHaveBeenCalled();
+    expect(deps.openBacklog).not.toHaveBeenCalled();
+    expect(load().prd).toEqual(prdBefore);
+    expect(load().epics).toEqual([]);
+    expect(deps.setIsGenerating).toHaveBeenLastCalledWith(false);
+  });
+
+  it('falha da IA com chave, mas com dores: cria o pacote com regras locais e avisa da falha', async () => {
+    storageService.setApiKey('sk-teste');
+    generateMock.mockResolvedValue({ ...offlineResult(), error: 'cota excedida' } as never);
+    const { actions, deps } = setup();
+
+    await actions.handleGenerateBacklogWithAI();
+
+    expect(deps.setPendingReview).toHaveBeenCalledWith(
+      expect.objectContaining({ proposals: [expect.objectContaining({ kind: 'add', level: 'epic' })] })
+    );
+    expect(deps.openBacklog).toHaveBeenCalled();
+    expect(deps.showNotice).toHaveBeenCalledWith('info', expect.stringContaining('cota excedida'));
+    expect(deps.showNotice).toHaveBeenCalledWith('info', expect.stringContaining('regras locais'));
+    expect(load().epics).toEqual([]);
+    expect(deps.setIsGenerating).toHaveBeenLastCalledWith(false);
+  });
+});
+
+describe('checklists DoR/DoD e tarefas', () => {
+  it('alternar um item DoR marca e desmarca sem tocar o DoD', () => {
+    const storyWithChecklists = story({
+      dorChecklist: [{ id: 'd1', label: 'Critério escrito', checked: false }],
+      dodChecklist: [{ id: 'o1', label: 'Teste passando', checked: false }]
+    });
+    const { actions } = setup({}, [epicWith([storyWithChecklists])]);
+
+    actions.handleToggleStoryChecklist('e1', 'f1', 's1', 'dor', 'd1');
+    let saved = load().epics[0].features[0].userStories[0];
+    expect(saved.dorChecklist![0].checked).toBe(true);
+    expect(saved.dodChecklist![0].checked).toBe(false);
+
+    actions.handleToggleStoryChecklist('e1', 'f1', 's1', 'dor', 'd1');
+    saved = load().epics[0].features[0].userStories[0];
+    expect(saved.dorChecklist![0].checked).toBe(false);
+  });
+
+  it('alternar item de história inexistente não muda nada', () => {
+    const { actions } = setup({}, [epicWith([story({})])]);
+
+    actions.handleToggleStoryChecklist('e1', 'f1', 'nao-existe', 'dod', 'd1');
+
+    expect(load().epics[0].features[0].userStories[0].dodChecklist ?? []).toEqual([]);
+  });
+
+  it('mudar o status da tarefa grava o novo status e mantém as outras', () => {
+    const storyWithTasks = story({
+      tasks: [
+        { id: 't1', title: 'Criar endpoint', type: 'backend', status: 'todo' },
+        { id: 't2', title: 'Escrever teste', type: 'qa', status: 'todo' }
+      ]
+    });
+    const { actions } = setup({}, [epicWith([storyWithTasks])]);
+
+    actions.handleUpdateTaskStatus('e1', 'f1', 's1', 't1', 'in_progress');
+
+    const tasks = load().epics[0].features[0].userStories[0].tasks;
+    expect(tasks.find(t => t.id === 't1')!.status).toBe('in_progress');
+    expect(tasks.find(t => t.id === 't2')!.status).toBe('todo');
   });
 });

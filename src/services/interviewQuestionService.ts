@@ -84,6 +84,52 @@ export function filterQuestions<T extends { question: string }>(questions: T[]):
 }
 
 // ---------------------------------------------------------------------------------------------
+// Idade da pergunta: ordenar por recência e marcar as velhas
+// ---------------------------------------------------------------------------------------------
+
+/** Minutos sem ser feita após os quais a pergunta é marcada como desatualizada (esmaecida na lista). */
+export const QUESTION_STALE_MINUTES = 15;
+
+/**
+ * Instante (ms) do timestamp da pergunta, ou null quando é um valor antigo sem relógio ("Agora", "mm:ss",
+ * "hh:mm:ss"). Só timestamps ISO são comparáveis; os demais voltam a ser exibidos como estão.
+ */
+export function parseQuestionTime(timestamp: string): number | null {
+  if (!timestamp || !/^\d{4}-\d{2}-\d{2}T/.test(timestamp)) return null;
+  const parsed = Date.parse(timestamp);
+  return Number.isNaN(parsed) ? null : parsed;
+}
+
+/** Idade legível da pergunta ("agora mesmo", "há 5 min", "há 2 h"); valor antigo sem relógio volta como está. */
+export function questionAgeLabel(timestamp: string, now = Date.now()): string {
+  const time = parseQuestionTime(timestamp);
+  if (time === null) return timestamp;
+  const minutes = Math.max(0, Math.floor((now - time) / 60_000));
+  if (minutes < 1) return 'agora mesmo';
+  if (minutes < 60) return `há ${minutes} min`;
+  return `há ${Math.floor(minutes / 60)} h`;
+}
+
+/** Pergunta velha demais para ainda valer: mais de QUESTION_STALE_MINUTES sem ser feita. */
+export function isQuestionStale(timestamp: string, now = Date.now()): boolean {
+  const time = parseQuestionTime(timestamp);
+  return time !== null && now - time > QUESTION_STALE_MINUTES * 60_000;
+}
+
+/** Mais recentes primeiro; perguntas antigas sem relógio ficam por último, na ordem original. */
+export function sortQuestionsByRecency<T extends LiveQuestionSuggestion>(questions: T[]): T[] {
+  return [...questions]
+    .map((q, index) => ({ q, index, time: parseQuestionTime(q.timestamp) }))
+    .sort((a, b) => {
+      if (a.time === null && b.time === null) return a.index - b.index;
+      if (a.time === null) return 1;
+      if (b.time === null) return -1;
+      return b.time - a.time || a.index - b.index;
+    })
+    .map(({ q }) => q);
+}
+
+// ---------------------------------------------------------------------------------------------
 // Aprofundamento: pergunta ancorada no que o entrevistado acabou de dizer
 // ---------------------------------------------------------------------------------------------
 
@@ -224,7 +270,15 @@ export function suggestFollowUps(session: MeetingSession): LiveQuestionSuggestio
     if (!followUp) continue;
     const id = `fu-${segment.id}-${followUp.kind}`;
     if (known.has(id) || known.has(plain(followUp.question).trim())) continue;
-    suggestions.push({ id, question: followUp.question, reason: followUp.reason, category: followUp.category, asked: false, timestamp: 'Agora' });
+    suggestions.push({
+      id,
+      question: followUp.question,
+      reason: followUp.reason,
+      category: followUp.category,
+      asked: false,
+      timestamp: new Date().toISOString(),
+      sourceText: segment.text.trim()
+    });
   }
   return suggestions.slice(0, Math.max(0, MAX_PENDING_FOLLOW_UPS - pending));
 }

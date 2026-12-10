@@ -9,9 +9,10 @@ import {
   setSessionFocus
 } from '../services/sessionService';
 import { setAssistantEnabled, setSessionType, runAssistant } from '../services/assistantService';
-import type { MeetingType } from '../types/discovery';
+import type { MeetingType, TranscriptSegment } from '../types/discovery';
 import type { DiscoveryProject, MeetingSession, StoryMapRelease } from '../types/discovery';
 import { storageService } from '../services/storageService';
+import { generateClosingReview } from '../services/backlogGeneration';
 import { proposeStoryMapToBacklog } from '../services/storyMapService';
 import { proposeMindMapNodeToBacklog } from '../services/mindMapService';
 import { buildOfflinePrototype, generatePrototypeWithAI } from '../services/prototypeService';
@@ -201,14 +202,21 @@ export function createSessionActions({
       showNotice('success', 'Ata enriquecida com decisões, ações e prazos!');
     },
 
-    // Encerra: para a gravação, refaz mapa e jornada com tudo o que foi dito e gera a ata
-    handleEndMeeting: () => {
+    // Encerra: para a gravação, refaz mapa e jornada com tudo o que foi dito, gera a ata e, por fim, gera
+    // automaticamente o pacote de propostas do backlog (E8.4). A geração nunca falha o encerramento: sem falas,
+    // sem chave de IA, com falha, sem nada novo ou com pacote já pendente, simplesmente não há pacote novo.
+    handleEndMeeting: async () => {
       if (!currentSession) return;
       if (isRecording) stopRecording();
       closeMeeting(projectId, currentSession.id);
       refresh();
       setActiveRightTab('minutes');
       showNotice('success', 'Reunião encerrada: mapa, jornada, story map e ata atualizados. Revise e gere o backlog se fizer sentido.');
+      const review = await generateClosingReview(projectId, currentSession.id);
+      if (review) {
+        setPendingReview(review);
+        showNotice('info', `${review.proposals.length} proposta(s) para o backlog gerada(s) automaticamente. Revise na tela de Backlog.`);
+      }
     },
 
     handleRefreshJourney: () => {
@@ -243,6 +251,7 @@ export function createSessionActions({
         projectId,
         sessionId: currentSession.id,
         type: currentSession.type,
+        source: 'offline',
         proposals
       });
       openBacklog();
@@ -260,6 +269,7 @@ export function createSessionActions({
         projectId,
         sessionId: currentSession.id,
         type: currentSession.type,
+        source: 'offline',
         proposals
       });
       openBacklog();
@@ -288,6 +298,22 @@ export function createSessionActions({
       } finally {
         setGeneratingPrototype(false);
       }
+    },
+
+    /** Relata um bug de produção a partir de uma fala do cliente, com a fala como evidência. */
+    handleReportBug: (seg: TranscriptSegment) => {
+      if (!currentSession) return;
+      storageService.addBugReport(projectId, {
+        title: seg.text.length > 70 ? seg.text.slice(0, 67) + '...' : seg.text,
+        severity: seg.highlightType === 'pain' ? 'critical' : 'high',
+        speaker: seg.speaker,
+        quote: seg.text,
+        sessionTitle: currentSession.title,
+        timestamp: seg.timestamp,
+        status: 'open'
+      });
+      refresh();
+      showNotice('success', 'Bug de Produção registrado no catálogo técnico com evidência!');
     }
   };
 }

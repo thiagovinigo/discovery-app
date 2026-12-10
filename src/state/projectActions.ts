@@ -11,6 +11,10 @@ import { cancelMeeting, removeMeeting, scheduleMeeting, startMeeting } from '../
 import type { MeetingInput } from '../services/meetingService';
 import { saveClosing } from '../services/meetingCopilotService';
 import type { ClosingAnswers } from '../services/meetingCopilotService';
+import { storageService } from '../services/storageService';
+import { getProjectBlueprint } from '../services/projectBlueprints';
+import type { ProjectBlueprintId } from '../services/projectBlueprints';
+import type { AppView } from '../components/Sidebar';
 import type { DiscoveryProject, MeetingSession } from '../types/discovery';
 
 type NoticeType = 'error' | 'info' | 'success';
@@ -142,6 +146,86 @@ export function createProjectActions({ project, session, refresh, saveProject, s
         refresh();
         showNotice('success', 'Fechamento da reunião salvo em Anotações.');
       });
+    }
+  };
+}
+
+export interface ProjectSelectionActionsDeps {
+  /** Troca o projeto ativo (do `useProjects`). */
+  select: (projectId: string) => void;
+  /** Cria o projeto (do `useProjects`) e devolve o criado. */
+  create: (name: string, description: string, blueprintId?: ProjectBlueprintId) => DiscoveryProject;
+  /** Importa um projeto exportado em JSON (do `useProjects`); lança erro se for inválido. */
+  importFromJson: (jsonString: string) => DiscoveryProject;
+  /** Exclui o projeto (do `useProjects`). */
+  remove: (projectId: string) => void;
+  /** Apaga todos os projetos (do `useProjects`). */
+  clearAll: () => void;
+  /** Relê os projetos do armazenamento (do `useProjects`). */
+  refresh: () => void;
+  /** Troca a tela ativa (o hash da URL). */
+  setActiveView: (view: AppView) => void;
+  showNotice: (type: NoticeType, text: string) => void;
+}
+
+/**
+ * Seleção e ciclo de vida dos projetos (abrir, criar, importar, excluir, apagar tudo). Vive aqui porque a tela
+ * vazia também usa estes handlers, antes de existir um projeto ativo. Não é um hook.
+ */
+export function createProjectSelectionActions({
+  select,
+  create,
+  importFromJson,
+  remove,
+  clearAll,
+  refresh,
+  setActiveView,
+  showNotice
+}: ProjectSelectionActionsDeps) {
+  return {
+    handleSelectProject: (projectId: string) => {
+      select(projectId);
+    },
+
+    handleOpenProject: (projectId: string, targetView: AppView = 'project_hub') => {
+      select(projectId);
+      if (targetView === 'live_room') {
+        // Se já houver falas na sessão atual, ou se o usuário quiser nova reunião, deixamos preparado
+        const proj = storageService.getActiveProject();
+        const current = proj?.sessions.find(s => s.id === proj.activeSessionId) || proj?.sessions[0];
+        if (proj && current && current.rawTranscript.length > 0) {
+          // Cria nova sessão para nova reunião se a anterior já foi encerrada com falas
+          storageService.createNewSession(proj.id);
+          refresh();
+        }
+      }
+      setActiveView(targetView);
+    },
+
+    handleCreateProject: (name: string, description: string, blueprintId?: ProjectBlueprintId) => {
+      const newProj = create(name, description, blueprintId);
+      setActiveView(blueprintId && blueprintId !== 'blank' ? getProjectBlueprint(blueprintId).recommendedEntryView : 'project_hub');
+      showNotice('success', `Projeto "${newProj.name}" criado com sucesso!`);
+    },
+
+    handleImportProjectJson: (jsonString: string) => {
+      try {
+        const imported = importFromJson(jsonString);
+        showNotice('success', `Projeto "${imported.name}" importado com sucesso!`);
+      } catch (err: any) {
+        showNotice('error', err?.message || 'Erro ao importar projeto.');
+      }
+    },
+
+    handleDeleteProject: (projectId: string) => {
+      remove(projectId);
+      showNotice('info', 'Projeto excluído com sucesso.');
+    },
+
+    handleClearAllProjects: () => {
+      clearAll();
+      setActiveView('projects');
+      showNotice('success', 'Todos os projetos foram apagados. Crie o seu para começar do zero.');
     }
   };
 }

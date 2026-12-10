@@ -183,6 +183,16 @@ describe('applyProposals', () => {
     expect(stories[0].tasks[1].origin?.author).toBe('ai');
   });
 
+  it('com author "local", itens novos ganham origem de regras locais e atualizações entram no histórico como tal', () => {
+    const proposals = planBacklogProposals(existing, generated);
+
+    const stories = applyProposals(existing, proposals, 'all', { ...NOW, author: 'local' }).epics[0].features[0].userStories;
+
+    expect(stories[1].origin).toEqual({ author: 'local', sessionId: 'sess-1', createdAt: NOW.at });
+    expect(stories[0].changes).toEqual([{ at: NOW.at, summary: 'Atualizado pelas regras locais: Quero', sessionId: 'sess-1' }]);
+    expect(stories[0].tasks[1].origin?.author).toBe('local');
+  });
+
   it('não altera o backlog original', () => {
     const snapshot = JSON.stringify(existing);
 

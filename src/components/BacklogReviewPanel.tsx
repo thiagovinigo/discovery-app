@@ -7,6 +7,8 @@ interface BacklogReviewPanelProps {
   /** Ids das propostas aceitas. */
   onApply: (acceptedIds: string[]) => void;
   onDiscard: () => void;
+  /** Como o pacote foi gerado: com IA (padrão) ou com regras locais sem chave. */
+  source?: 'ai' | 'offline';
   /** Quantas propostas do pacote estão ocultas pelo tipo da conversa. */
   hiddenCount?: number;
   /** Nome do tipo da conversa que está filtrando o pacote. */
@@ -23,10 +25,11 @@ const titleOf = (p: Proposal): string => `${p.kind === 'add' ? 'Adicionar' : 'Al
 const smallButton: React.CSSProperties = { padding: '4px 12px', fontSize: '0.78rem' };
 
 /**
- * Revisão do backlog proposto pela IA: cada proposta é aceita ou rejeitada sozinha. Itens novos já vêm marcados;
- * alterações em itens que o usuário já tem vêm desmarcadas, para não pisar no que ele editou sem querer.
+ * Revisão do backlog proposto (pela IA, ou pelas regras locais quando não há chave): cada proposta é aceita ou
+ * rejeitada sozinha. Itens novos já vêm marcados; alterações em itens que o usuário já tem vêm desmarcadas, para
+ * não pisar no que ele editou sem querer.
  */
-export const BacklogReviewPanel: React.FC<BacklogReviewPanelProps> = ({ proposals, onApply, onDiscard, hiddenCount = 0, typeLabel, onShowAll }) => {
+export const BacklogReviewPanel: React.FC<BacklogReviewPanelProps> = ({ proposals, onApply, onDiscard, source, hiddenCount = 0, typeLabel, onShowAll }) => {
   const [selected, setSelected] = useState<Set<string>>(() => new Set(proposals.filter(p => p.kind === 'add').map(p => p.id)));
 
   const adds = proposals.filter(p => p.kind === 'add').length;
@@ -44,7 +47,10 @@ export const BacklogReviewPanel: React.FC<BacklogReviewPanelProps> = ({ proposal
   return (
     <section className="glass-panel" aria-label="Revisão do backlog" style={{ padding: '14px', margin: '12px 0', display: 'flex', flexDirection: 'column', gap: '10px' }}>
       <h3 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '6px' }}>
-        <ClipboardList size={16} color="var(--primary)" /> Revisar o que a IA propõe para o backlog
+        <ClipboardList size={16} color="var(--primary)" />{' '}
+        {source === 'offline'
+          ? 'Revisar o que as regras locais propõem para o backlog (sem IA, a partir das dores da reunião)'
+          : 'Revisar o que a IA propõe para o backlog'}
       </h3>
       <p style={{ margin: 0, fontSize: '0.82rem', color: 'var(--text-muted)' }}>
         {`${plural(proposals.length, 'proposta', 'propostas')}: ${plural(adds, 'nova', 'novas')} e ${plural(updates, 'alteração', 'alterações')} em itens seus`}

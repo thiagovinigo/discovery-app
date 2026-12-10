@@ -36,6 +36,7 @@ import {
   extractAutomationDiscoveryOffline,
   extractAutomationDiscoveryWithAI,
   generateExecutiveReadoutMarkdown,
+  getAutomationDiscoveryAiCaller,
   proposeAutomationOpportunitiesToBacklog,
   removeAutomationOpportunity,
   removeDiscoveryArea,
@@ -51,9 +52,7 @@ import {
   updateProcessSheet,
   validatePremisesWeights
 } from '../services/automationDiscoveryService';
-import { callAI } from '../services/aiClient';
 import { evaluateOpportunityWithJev, type JevOpportunityVerdict } from '../services/jevDecisionService';
-import { storageService } from '../services/storageService';
 import type { Proposal } from '../services/backlogProposals';
 import type {
   AutomationDiscoveryData,
@@ -188,14 +187,7 @@ export const AutomationDiscoveryView: React.FC<AutomationDiscoveryViewProps> = (
 
     setIsExtractingFromSession(true);
     try {
-      const apiKey = storageService.getApiKey();
-      const provider = storageService.getAiProvider();
-      const model = storageService.getModel();
-
-      const caller = apiKey
-        ? (sys: string, usr: string, temp?: number) =>
-            callAI({ provider, apiKey, model, systemPrompt: sys, userPrompt: usr, temperature: temp })
-        : undefined;
+      const caller = getAutomationDiscoveryAiCaller();
 
       const res = caller
         ? await extractAutomationDiscoveryWithAI(data, targetSession, caller)
@@ -252,14 +244,7 @@ export const AutomationDiscoveryView: React.FC<AutomationDiscoveryViewProps> = (
 
     setJevBusyId(oppId);
     try {
-      const apiKey = storageService.getApiKey();
-      const provider = storageService.getAiProvider();
-      const model = storageService.getModel();
-
-      const caller = apiKey
-        ? (sys: string, usr: string, temp?: number) =>
-            callAI({ provider, apiKey, model, systemPrompt: sys, userPrompt: usr, temperature: temp })
-        : undefined;
+      const caller = getAutomationDiscoveryAiCaller();
 
       const verdict = await evaluateOpportunityWithJev(
         opp,
@@ -298,14 +283,7 @@ export const AutomationDiscoveryView: React.FC<AutomationDiscoveryViewProps> = (
 
     setJevBusyId('batch');
     try {
-      const apiKey = storageService.getApiKey();
-      const provider = storageService.getAiProvider();
-      const model = storageService.getModel();
-
-      const caller = apiKey
-        ? (sys: string, usr: string, temp?: number) =>
-            callAI({ provider, apiKey, model, systemPrompt: sys, userPrompt: usr, temperature: temp })
-        : undefined;
+      const caller = getAutomationDiscoveryAiCaller();
 
       let nextData = data;
       const nextVerdicts: Record<string, JevOpportunityVerdict> = { ...jevVerdicts };

@@ -5,6 +5,7 @@ import { storageService } from '../services/storageService';
 import { audioService, type AudioStatusCallback } from '../services/audioService';
 import { geminiService } from '../services/geminiService';
 import { transcribeAudioWithWhisper, inferSpeakerTurnsFromWhisper } from '../services/openAiClient';
+import { realtimeTranscriptionService, isRealtimeTranscriptionSupported } from '../services/realtimeTranscriptionService';
 import { runAssistant } from '../services/assistantService';
 import { appendSegment, setLiveAutoInterval } from '../services/sessionService';
 import type { AnalysisResponse } from '../services/ai/types';
@@ -27,6 +28,14 @@ vi.mock('../services/openAiClient', () => ({
 vi.mock('../services/assistantService', () => ({
   runAssistant: vi.fn()
 }));
+vi.mock('../services/realtimeTranscriptionService', () => ({
+  realtimeTranscriptionService: {
+    start: vi.fn(),
+    stop: vi.fn(),
+    getState: vi.fn(() => 'idle')
+  },
+  isRealtimeTranscriptionSupported: vi.fn(() => true)
+}));
 
 const micMock = vi.mocked(audioService.startMicrophoneCapture);
 const tabMock = vi.mocked(audioService.startTabAudioCapture);
@@ -35,6 +44,9 @@ const analyzeMock = vi.mocked(geminiService.analyzeLiveConversation);
 const transcribeMock = vi.mocked(transcribeAudioWithWhisper);
 const inferTurnsMock = vi.mocked(inferSpeakerTurnsFromWhisper);
 const runAssistantMock = vi.mocked(runAssistant);
+const realtimeStartMock = vi.mocked(realtimeTranscriptionService.start);
+const realtimeStopMock = vi.mocked(realtimeTranscriptionService.stop);
+const realtimeSupportedMock = vi.mocked(isRealtimeTranscriptionSupported);
 
 const cannedAnalysis: AnalysisResponse = {
   newQuestions: [
@@ -409,5 +421,174 @@ describe('useRecording: análise, importação e Whisper (E4.3 parte 3)', () => 
 
     expect(showNotice).toHaveBeenCalledWith('error', 'Nenhuma fala audível detectada neste arquivo de áudio.');
     expect(result.current.isTranscribingAudio).toBe(false);
+  });
+});
+
+describe('useRecording: transcrição em tempo real (E12.5)', () => {
+  it('microfone com chave usa o Realtime e não o fluxo normal', async () => {
+    setupProjectWithSession();
+    storageService.setOpenAiApiKey('sk-test-realtime');
+    realtimeStartMock.mockResolvedValue(undefined);
+    const { result } = renderRecording();
+
+    await act(async () => {
+      await result.current.handleStartRecording('mic');
+    });
+
+    expect(realtimeStartMock).toHaveBeenCalledTimes(1);
+    expect(realtimeStartMock).toHaveBeenCalledWith(
+      'sk-test-realtime',
+      expect.objectContaining({
+        prompt: expect.any(String),
+        onTranscript: expect.any(Function),
+        onStatus: expect.any(Function)
+      })
+    );
+    expect(micMock).not.toHaveBeenCalled();
+    expect(result.current.isRecording).toBe(true);
+    expect(result.current.transcriptionMode).toBe('realtime');
+  });
+
+  it('falha ao abrir o Realtime cai para o fluxo normal e avisa', async () => {
+    setupProjectWithSession();
+    storageService.setOpenAiApiKey('sk-test-realtime');
+    realtimeStartMock.mockRejectedValue(new Error('Chave de API da OpenAI inválida ou sem permissão.'));
+    micMock.mockResolvedValue(true);
+    const { result, showNotice } = renderRecording();
+
+    await act(async () => {
+      await result.current.handleStartRecording('mic');
+    });
+
+    expect(micMock).toHaveBeenCalledTimes(1);
+    expect(result.current.isRecording).toBe(true);
+    expect(result.current.transcriptionMode).toBe('standard');
+    expect(showNotice).toHaveBeenCalledWith('info', expect.stringContaining('modo normal'));
+  });
+
+  it('microfone sem chave nem tenta o Realtime (nada muda)', async () => {
+    setupProjectWithSession();
+    micMock.mockResolvedValue(true);
+    const { result } = renderRecording();
+
+    await act(async () => {
+      await result.current.handleStartRecording('mic');
+    });
+
+    expect(realtimeStartMock).not.toHaveBeenCalled();
+    expect(micMock).toHaveBeenCalledTimes(1);
+    expect(result.current.transcriptionMode).toBe('standard');
+  });
+
+  it('captura de aba com chave continua no fluxo normal (Realtime é só microfone)', async () => {
+    setupProjectWithSession();
+    storageService.setOpenAiApiKey('sk-test-realtime');
+    tabMock.mockResolvedValue(true);
+    const { result } = renderRecording();
+
+    await act(async () => {
+      await result.current.handleStartRecording('tab');
+    });
+
+    expect(realtimeStartMock).not.toHaveBeenCalled();
+    expect(tabMock).toHaveBeenCalledTimes(1);
+    expect(result.current.transcriptionMode).toBe('standard');
+  });
+
+  it('navegador sem WebRTC usa o fluxo normal sem tentar o Realtime', async () => {
+    setupProjectWithSession();
+    storageService.setOpenAiApiKey('sk-test-realtime');
+    realtimeSupportedMock.mockReturnValueOnce(false);
+    micMock.mockResolvedValue(true);
+    const { result } = renderRecording();
+
+    await act(async () => {
+      await result.current.handleStartRecording('mic');
+    });
+
+    expect(realtimeStartMock).not.toHaveBeenCalled();
+    expect(micMock).toHaveBeenCalledTimes(1);
+    expect(result.current.isRecording).toBe(true);
+  });
+
+  it('erro do Realtime no meio da sessão cai para o fluxo normal sem parar a gravação', async () => {
+    setupProjectWithSession();
+    storageService.setOpenAiApiKey('sk-test-realtime');
+    let realtimeStatusCb: AudioStatusCallback | null = null;
+    realtimeStartMock.mockImplementation(async (_key, opts) => {
+      realtimeStatusCb = opts?.onStatus ?? null;
+    });
+    micMock.mockResolvedValue(true);
+    const { result, showNotice } = renderRecording();
+
+    await act(async () => {
+      await result.current.handleStartRecording('mic');
+    });
+    expect(result.current.transcriptionMode).toBe('realtime');
+
+    await act(async () => {
+      realtimeStatusCb?.({ state: 'error', message: 'Conexão WebRTC com a OpenAI falhou.' });
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+
+    expect(realtimeStopMock).toHaveBeenCalledTimes(1);
+    expect(micMock).toHaveBeenCalledTimes(1);
+    expect(result.current.isRecording).toBe(true);
+    expect(result.current.transcriptionMode).toBe('standard');
+    expect(showNotice).toHaveBeenCalledWith('info', expect.stringContaining('modo normal'));
+  });
+
+  it('fala final do Realtime entra na sessão pelo mesmo fluxo do microfone', async () => {
+    setupProjectWithSession();
+    storageService.setOpenAiApiKey('sk-test-realtime');
+    let realtimeTranscriptCb: ((text: string, isFinal: boolean) => void) | null = null;
+    realtimeStartMock.mockImplementation(async (_key, opts) => {
+      realtimeTranscriptCb = opts?.onTranscript ?? null;
+    });
+    const { result, refresh } = renderRecording();
+
+    await act(async () => {
+      await result.current.handleStartRecording('mic');
+    });
+
+    await act(async () => {
+      realtimeTranscriptCb?.('o sistema trava todo dia de manhã', true);
+    });
+
+    expect(loadSession().rawTranscript).toHaveLength(1);
+    expect(loadSession().rawTranscript[0].text).toBe('o sistema trava todo dia de manhã');
+    expect(refresh).toHaveBeenCalled();
+  });
+
+  it('parar a gravação no modo Realtime para o serviço Realtime, não o áudio normal', async () => {
+    setupProjectWithSession();
+    storageService.setOpenAiApiKey('sk-test-realtime');
+    realtimeStartMock.mockResolvedValue(undefined);
+    const { result } = renderRecording();
+    await act(async () => {
+      await result.current.handleStartRecording('mic');
+    });
+
+    act(() => result.current.handleStopRecording());
+
+    expect(realtimeStopMock).toHaveBeenCalledTimes(1);
+    expect(stopMock).not.toHaveBeenCalled();
+    expect(result.current.isRecording).toBe(false);
+    expect(result.current.transcriptionMode).toBe(null);
+  });
+
+  it('parar a gravação no modo normal continua parando o áudio normal', async () => {
+    setupProjectWithSession();
+    micMock.mockResolvedValue(true);
+    const { result } = renderRecording();
+    await act(async () => {
+      await result.current.handleStartRecording('mic');
+    });
+
+    act(() => result.current.handleStopRecording());
+
+    expect(realtimeStopMock).not.toHaveBeenCalled();
+    expect(stopMock).toHaveBeenCalledTimes(1);
+    expect(result.current.isRecording).toBe(false);
   });
 });

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { filterQuestions, followUpsFor, reviewQuestion, suggestFollowUps } from './interviewQuestionService';
 import { suggestTopicQuestions } from './topicService';
 import { storageService } from './storageService';
@@ -172,6 +172,46 @@ describe('suggestFollowUps', () => {
     const s = session([talk('Os relatórios sempre chegam errados'), talk('Eu queria um aplicativo para isso')]);
 
     expect(suggestFollowUps(s)[0].question).toContain('aplicativo');
+  });
+});
+
+describe('origem e idade da pergunta (item 5)', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('a pergunta guarda a fala de origem e um timestamp real (ISO), não "Agora"', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-10T10:00:00.000Z'));
+    const s = session([talk('Os relatórios sempre chegam errados do financeiro')]);
+
+    const [first] = suggestFollowUps(s);
+
+    expect(first.timestamp).toBe('2026-12-10T10:00:00.000Z');
+    expect(Number.isNaN(Date.parse(first.timestamp))).toBe(false);
+    expect(first.sourceText).toBe('Os relatórios sempre chegam errados do financeiro');
+  });
+
+  it('a fala de origem é a fala inteira do entrevistado, e a pergunta cita o trecho que a originou', () => {
+    const text = 'Os relatórios sempre chegam errados do financeiro';
+    const [first] = suggestFollowUps(session([talk(text)]));
+
+    expect(first.sourceText).toBe(text);
+    expect(first.question).toContain('sempre chegam errados');
+  });
+
+  it('pergunta antiga sem sourceText continua válida: o campo é opcional', () => {
+    const legacy: LiveQuestionSuggestion = {
+      id: 'legada', question: 'Qual foi a última vez que isso aconteceu?', reason: '', category: 'mom_test',
+      asked: false, timestamp: 'Agora'
+    };
+
+    expect(legacy.sourceText).toBeUndefined();
+    const s = session([talk('Os relatórios sempre chegam errados do financeiro')], [legacy]);
+    const fresh = suggestFollowUps(s);
+
+    expect(fresh).toHaveLength(1);
+    expect(fresh[0].sourceText).toBe('Os relatórios sempre chegam errados do financeiro');
   });
 });
 

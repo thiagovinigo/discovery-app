@@ -27,7 +27,7 @@ interface ProjectsHomeViewProps {
   onImportProject: (jsonString: string) => void;
   onDeleteProject?: (projectId: string) => void;
   onResetAllData?: () => void;
-  onNavigateToKnowledge: (view: 'knowledge_hub' | 'agent_studio' | 'brain_dashboard' | 'product_audit') => void;
+  onNavigateToKnowledge: (view: 'knowledge_hub' | 'agent_studio' | 'brain_dashboard' | 'copilot') => void;
 }
 
 export const ProjectsHomeView: React.FC<ProjectsHomeViewProps> = ({

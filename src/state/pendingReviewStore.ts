@@ -8,6 +8,8 @@ export interface PendingReview {
   sessionId?: string;
   /** Tipo da conversa, que define quais propostas aparecem primeiro. */
   type?: MeetingType;
+  /** Como o pacote foi gerado: com IA, ou com regras locais sem chave. Ausente em pacotes antigos = IA. */
+  source?: 'ai' | 'offline';
   proposals: Proposal[];
 }
 
