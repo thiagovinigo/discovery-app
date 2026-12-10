@@ -1,4 +1,5 @@
 import React from 'react';
+import type { StageId, StageProgress } from '../services/nextStepService';
 import {
   Home,
   Rocket,
@@ -47,6 +48,8 @@ interface SidebarProps {
   noteCount?: number;
   upcomingMeetingCount?: number;
   projectName?: string;
+  /** Progresso das 5 etapas do fluxo do PO (serviço nextStepService). Sem a prop, a Sidebar se comporta como antes. */
+  stageProgress?: StageProgress[];
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -58,14 +61,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
   stakeholderCount = 0,
   noteCount = 0,
   upcomingMeetingCount = 0,
-  projectName
+  projectName,
+  stageProgress
 }) => {
   type Item = { id: AppView; label: string; icon: React.ReactNode; badge?: string; highlight?: boolean };
 
-  const groups: { step: string; title: string; items: Item[] }[] = [
+  // O id do progresso corresponde ao grupo na mesma ordem das 5 etapas; APOIO não é etapa.
+  const progressByStage = new Map<StageId, StageProgress>((stageProgress ?? []).map(p => [p.id, p]));
+
+  const groups: { step: string; title: string; stageId?: StageId; items: Item[] }[] = [
     {
       step: 'ETAPA 1',
       title: 'Visão',
+      stageId: 'visao',
       items: [
         { id: 'project_hub', label: 'Hub do Projeto (Visão)', icon: <Rocket size={16} />, highlight: true },
         { id: 'stakeholders', label: 'Stakeholders', icon: <Users size={16} />, badge: stakeholderCount > 0 ? `${stakeholderCount}` : undefined },
@@ -75,6 +83,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     {
       step: 'ETAPA 2',
       title: 'Captura',
+      stageId: 'captura',
       items: [
         { id: 'agenda', label: 'Agenda de Reuniões', icon: <CalendarClock size={16} />, badge: upcomingMeetingCount > 0 ? `${upcomingMeetingCount}` : undefined },
         { id: 'live_room', label: 'Gravação & Sala ao Vivo', icon: <Radio size={16} />, badge: transcriptCount > 0 ? `${transcriptCount}` : undefined },
@@ -84,6 +93,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     {
       step: 'ETAPA 3',
       title: 'Análise',
+      stageId: 'analise',
       items: [
         { id: 'automation_discovery', label: 'Discovery IA & Automação', icon: <Workflow size={16} />, badge: '10 Abas', highlight: true },
         { id: 'brain_dashboard', label: 'Segundo Cérebro', icon: <Brain size={16} /> }
@@ -92,6 +102,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     {
       step: 'ETAPA 4',
       title: 'Backlog',
+      stageId: 'backlog',
       items: [
         { id: 'backlog', label: 'Backlog & Histórias BDD', icon: <Zap size={16} />, badge: epicCount > 0 ? `${epicCount}` : undefined },
         { id: 'refine', label: 'Fatiar & Refinar (SPIDR)', icon: <Scissors size={16} /> }
@@ -100,6 +111,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     {
       step: 'ETAPA 5',
       title: 'Entrega',
+      stageId: 'entrega',
       items: [
         { id: 'documentation', label: 'PRD Vivo & SPEC.md (IA)', icon: <FileText size={16} /> },
         { id: 'agent_studio', label: 'Hub de Agentes & Git', icon: <Bot size={16} />, badge: '3 IAs' }
@@ -132,8 +144,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
       </div>
 
-      {groups.map(group => (
-        <div key={group.title} className="sidebar-group" style={{ marginBottom: '12px' }}>
+      {groups.map(group => {
+        const progress = group.stageId ? progressByStage.get(group.stageId) : undefined;
+        const isTodo = progress?.status === 'todo';
+        return (
+        <div key={group.title} className="sidebar-group" style={{ marginBottom: '12px', ...(isTodo ? { opacity: 0.55 } : {}) }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 8px', marginBottom: '4px' }}>
             <span style={{ fontSize: '0.62rem', fontWeight: 800, color: '#6366f1', background: 'rgba(99, 102, 241, 0.15)', padding: '1px 6px', borderRadius: '4px' }}>
               {group.step}
@@ -142,6 +157,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
               {group.title}
             </span>
           </div>
+
+          {/* Estado da etapa: concluída (✓), atual ("você está aqui") ou a fazer (grupo esmaecido).
+              O detalhe vem dos dados reais do projeto, via nextStepService. */}
+          {progress && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '0 8px', marginBottom: '4px', fontSize: '0.68rem', lineHeight: 1.35 }}>
+              {progress.status === 'done' && (
+                <span role="img" aria-label="Etapa concluída" style={{ color: 'var(--accent-emerald)', fontWeight: 800 }}>✓</span>
+              )}
+              {progress.status === 'current' && (
+                <span style={{ color: 'var(--accent-cyan)', fontWeight: 800, whiteSpace: 'nowrap' }}>você está aqui</span>
+              )}
+              <span style={{ color: progress.status === 'current' ? 'var(--text-main)' : 'var(--text-dim)' }}>
+                {progress.detail}
+              </span>
+            </div>
+          )}
 
           {group.items.map(item => (
             <button
@@ -156,7 +187,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </button>
           ))}
         </div>
-      ))}
+        );
+      })}
     </nav>
   );
 };

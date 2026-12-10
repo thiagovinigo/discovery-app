@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Radio, Mail, ListChecks, Loader2, Copy, Check, Flame, Target, HelpCircle, Quote } from 'lucide-react';
+import { Radio, Mail, ListChecks, Loader2, Copy, Check, Flame, Target, HelpCircle, Quote, History } from 'lucide-react';
 import { DiscoveryProject, MeetingSession } from '../types/discovery';
 import { runAgent, offlineFollowUp } from '../services/agentService';
 import { clusterPainPoints } from '../services/insightService';
@@ -228,6 +228,11 @@ export const MeetingsView: React.FC<MeetingsViewProps> = ({ project, selectedSes
             <h3 style={{ fontSize: '0.95rem', fontWeight: 800, marginBottom: '12px', display: 'flex', alignItems: 'center', gap: '8px' }}>
               <Quote size={16} color="var(--accent-cyan)" /> Quotes Literais Consolidadas de Todos os Stakeholders ({allQuotes.length})
             </h3>
+            {allQuotes.length === 0 ? (
+              <p style={{ margin: 0, fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+                Ainda não há falas de clientes registradas. Grave ou importe uma conversa para ver aqui as frases literais que sustentam o backlog.
+              </p>
+            ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
               {allQuotes.map((q, idx) => (
                 <div key={idx} style={{ padding: '10px 14px', borderRadius: '8px', background: 'rgba(255, 255, 255, 0.03)', border: '1px solid var(--border-subtle)', display: 'flex', flexDirection: 'column', gap: '4px' }}>
@@ -241,6 +246,7 @@ export const MeetingsView: React.FC<MeetingsViewProps> = ({ project, selectedSes
                 </div>
               ))}
             </div>
+            )}
           </div>
         </div>
       ) : session ? (
@@ -297,8 +303,17 @@ export const MeetingsView: React.FC<MeetingsViewProps> = ({ project, selectedSes
           <AgentPanel key={`agents-${session.id}`} scope="meeting" title="Agentes de reunião" project={project} session={session} />
         </div>
       ) : (
-        <div className="glass-panel" style={{ padding: '24px', color: 'var(--text-muted)' }}>
-          Este projeto ainda não tem reuniões.
+        <div className="glass-panel" style={{ padding: '36px 20px', textAlign: 'center', border: '1px dashed var(--border-subtle)' }}>
+          <History size={36} color="var(--accent-cyan)" style={{ margin: '0 auto 12px auto', opacity: 0.8 }} />
+          <h3 style={{ fontSize: '1.05rem', fontWeight: 700, marginBottom: '8px' }}>Nenhuma entrevista registrada ainda</h3>
+          <p style={{ color: 'var(--text-muted)', fontSize: '0.84rem', maxWidth: '440px', margin: '0 auto 16px auto' }}>
+            As entrevistas são a evidência do discovery: sem falas gravadas não há dores, JTBDs nem backlog para gerar.
+            Grave a primeira conversa na Sala ao Vivo — com microfone, captura de aba ou transcrição importada.
+            Depois de gravar, a IA cria as perguntas, o mapa mental e as telas do protótipo.
+          </p>
+          <button className="btn btn-primary" onClick={onGoLive} style={{ gap: '6px' }}>
+            <Radio size={14} /> Gravar a primeira entrevista
+          </button>
         </div>
       )}
     </div>

@@ -1,6 +1,7 @@
 import React from 'react';
 import type { DiscoveryProject, MeetingSession, UserStory } from '../types/discovery';
 import { lastSnapshot } from '../services/backlogHistoryService';
+import { stageProgress } from '../services/nextStepService';
 import { proposalsForMeetingType } from '../services/backlogProposals';
 import { MEETING_TYPE_LABELS } from '../services/assistantService';
 import { setCurrentSpeaker, setSessionParticipants } from '../services/stakeholderService';
@@ -199,6 +200,7 @@ export const AppRoutes: React.FC<AppRoutesProps> = ({
           noteCount={(activeProject.notes ?? []).length}
           upcomingMeetingCount={(activeProject.scheduledMeetings ?? []).filter(m => m.status === 'scheduled').length}
           projectName={activeProject.name}
+          stageProgress={stageProgress(activeProject)}
         />
       )}
       <main style={{
@@ -233,6 +235,7 @@ export const AppRoutes: React.FC<AppRoutesProps> = ({
               onNavigate('live_room');
             }}
             project={activeProject}
+            pendingReview={pendingReview}
             onUpdateProject={(updated) => {
               onSaveProject(updated);
             }}
@@ -479,6 +482,8 @@ export const AppRoutes: React.FC<AppRoutesProps> = ({
             decisionLog={activeProject.decisionLog}
             personas={activeProject.personas || []}
             bugReports={activeProject.bugReports || []}
+            onNavigateToLiveRoom={() => onNavigate('live_room')}
+            onNavigateToNotes={() => onNavigate('notes')}
           />
         )}
 

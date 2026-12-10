@@ -35,6 +35,15 @@ describe('StakeholdersView: sem ninguém cadastrado', () => {
     expect(onOpenInterview).toHaveBeenCalled();
   });
 
+  it('o estado vazio diz por que importa e leva o foco ao formulário de cadastro', () => {
+    renderView();
+
+    expect(screen.getByText(/Sem stakeholders, não há quem entrevistar/i)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /Cadastrar o primeiro stakeholder/ }));
+    expect(document.activeElement).toBe(screen.getByLabelText('Nome'));
+  });
+
   it('cadastra com os valores informados e nível médio por padrão', () => {
     const { onAdd } = renderView();
 

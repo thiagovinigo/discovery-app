@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Pencil, Plus, Sparkles, Trash2, Users } from 'lucide-react';
 import type { DiscoveryProject, Stakeholder, StakeholderLevel, StakeholderRole } from '../types/discovery';
 import { LEVEL_LABELS, QUADRANT_LABELS, ROLE_LABELS, groupByQuadrant } from '../services/stakeholderService';
@@ -64,6 +64,7 @@ export const StakeholdersView: React.FC<StakeholdersViewProps> = ({ project, onA
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
 
   const setField = <K extends keyof FormState>(key: K, value: FormState[K]) => setForm(prev => ({ ...prev, [key]: value }));
 
@@ -99,7 +100,7 @@ export const StakeholdersView: React.FC<StakeholdersViewProps> = ({ project, onA
 
         <div>
           <label htmlFor="stk-name" style={labelStyle}>Nome</label>
-          <input id="stk-name" value={form.name} onChange={e => setField('name', e.target.value)} style={fieldStyle} />
+          <input id="stk-name" ref={nameInputRef} value={form.name} onChange={e => setField('name', e.target.value)} style={fieldStyle} />
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
@@ -165,13 +166,19 @@ export const StakeholdersView: React.FC<StakeholdersViewProps> = ({ project, onA
             <Users size={36} color="var(--accent-cyan)" style={{ margin: '0 auto 12px auto', opacity: 0.8 }} />
             <h3 style={{ fontSize: '1.05rem', fontWeight: 700, marginBottom: '8px' }}>Nenhum stakeholder cadastrado</h3>
             <p style={{ color: 'var(--text-muted)', fontSize: '0.84rem', maxWidth: '420px', margin: '0 auto 16px auto' }}>
-              Cadastre quem decide, patrocina, usa ou é impactado pelo projeto. A matriz mostra como envolver cada um.
+              Sem stakeholders, não há quem entrevistar — e o discovery começa ouvindo. Cadastre quem decide,
+              patrocina, usa ou é impactado pelo projeto; a matriz mostra como envolver cada um.
             </p>
-            {onOpenInterview && (
-              <button type="button" className="btn btn-secondary" onClick={onOpenInterview} style={{ gap: '6px' }}>
-                <Sparkles size={14} /> Pedir ao copiloto para me entrevistar
+            <div style={{ display: 'flex', gap: '8px', justifyContent: 'center', flexWrap: 'wrap' }}>
+              <button type="button" className="btn btn-primary" onClick={() => nameInputRef.current?.focus()} style={{ gap: '6px' }}>
+                <Plus size={14} /> Cadastrar o primeiro stakeholder
               </button>
-            )}
+              {onOpenInterview && (
+                <button type="button" className="btn btn-secondary" onClick={onOpenInterview} style={{ gap: '6px' }}>
+                  <Sparkles size={14} /> Pedir ao copiloto para me entrevistar
+                </button>
+              )}
+            </div>
           </div>
         ) : (
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>

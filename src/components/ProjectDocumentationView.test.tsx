@@ -87,13 +87,14 @@ const projectFixture: DiscoveryProject = {
   decisionLog: [],
 };
 
-function renderView() {
+function renderView(extra: Partial<React.ComponentProps<typeof ProjectDocumentationView>> = {}) {
   return render(
     <ProjectDocumentationView
       project={projectFixture}
       prd={projectFixture.prd}
       leanCanvas={projectFixture.leanCanvas}
       decisionLog={projectFixture.decisionLog}
+      {...extra}
     />,
   );
 }
@@ -178,7 +179,7 @@ describe('ProjectDocumentationView: aba padrão é o PRD (Fase 1)', () => {
 
     expect(screen.getByText('Problema Central Validado')).toBeTruthy();
     expect(screen.getByText('Fechamento manual demora demais')).toBeTruthy();
-    expect(screen.queryByText(/Nenhuma sessão de reunião ativa no momento/)).toBeNull();
+    expect(screen.queryByText(/Nenhuma reunião para resumir/)).toBeNull();
   });
 
   it('o resumo da reunião continua existindo como aba', () => {
@@ -186,7 +187,7 @@ describe('ProjectDocumentationView: aba padrão é o PRD (Fase 1)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Resumo da Reunião/ }));
 
-    expect(screen.getByText(/Nenhuma sessão de reunião ativa no momento/)).toBeTruthy();
+    expect(screen.getByText(/Nenhuma reunião para resumir/)).toBeTruthy();
   });
 });
 
@@ -238,5 +239,53 @@ describe('ProjectDocumentationView: QA.md, arq.md e security.md (Fase 4)', () =>
     fireEvent.click(screen.getByRole('button', { name: /Copiar QA.md/ }));
 
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining('# QA.md'));
+  });
+});
+
+describe('ProjectDocumentationView: estados vazios com ação clara', () => {
+  it('sem sessão, o resumo diz o que falta e oferece ir para a Sala ao Vivo', () => {
+    const onNavigateToLiveRoom = vi.fn();
+    renderView({ onNavigateToLiveRoom });
+
+    fireEvent.click(screen.getByRole('button', { name: /Resumo da Reunião/ }));
+
+    expect(screen.getByText('Nenhuma reunião para resumir')).toBeTruthy();
+    expect(screen.getByText(/sem reunião gravada, não há falas, dores nem decisões para documentar/)).toBeTruthy();
+    expect(screen.getByText(/Depois de gravar, a IA cria as perguntas, o mapa mental e as telas do protótipo/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /Ir para a Sala ao Vivo/ }));
+    expect(onNavigateToLiveRoom).toHaveBeenCalled();
+  });
+
+  it('sem personas, a aba explica a origem e oferece ir para a Sala ao Vivo', () => {
+    const onNavigateToLiveRoom = vi.fn();
+    renderView({ onNavigateToLiveRoom });
+
+    fireEvent.click(screen.getByRole('button', { name: /Personas Vivas/ }));
+
+    expect(screen.getByText(/Nenhuma persona mapeada ainda/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /Ir para a Sala ao Vivo/ }));
+    expect(onNavigateToLiveRoom).toHaveBeenCalled();
+  });
+
+  it('sem decisões, o Decision Log diz o que falta e oferece ir para as Anotações', () => {
+    const onNavigateToNotes = vi.fn();
+    renderView({ onNavigateToNotes });
+
+    fireEvent.click(screen.getByRole('button', { name: /Decision Log/ }));
+
+    expect(screen.getByText('Nenhuma decisão registrada ainda')).toBeTruthy();
+    expect(screen.getByText(/Decisões nascem das anotações/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /Ir para as Anotações/ }));
+    expect(onNavigateToNotes).toHaveBeenCalled();
+  });
+
+  it('sem os callbacks de navegação, os estados vazios não mostram botão que não leva a lugar nenhum', () => {
+    renderView();
+
+    fireEvent.click(screen.getByRole('button', { name: /Resumo da Reunião/ }));
+    expect(screen.queryByRole('button', { name: /Ir para a Sala ao Vivo/ })).toBeNull();
   });
 });

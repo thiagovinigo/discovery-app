@@ -1,6 +1,10 @@
 import React, { useState } from 'react';
 import { DiscoveryProject } from '../types/discovery';
 import { AttentionPanel } from './AttentionPanel';
+import { NextStepPanel } from './NextStepPanel';
+import { stageProgress } from '../services/nextStepService';
+import type { StageProgress, StageStatus } from '../services/nextStepService';
+import type { PendingReview } from '../state/pendingReviewStore';
 import {
   Rocket,
   Target,
@@ -21,7 +25,33 @@ interface ProjectHubViewProps {
   onUpdateProject: (updated: DiscoveryProject) => void;
   onNavigateToView: (view: any) => void;
   onOpenMindMap?: () => void;
+  /** Pacote de propostas esperando revisão; só vale para este projeto. */
+  pendingReview?: PendingReview | null;
 }
+
+/** Estado real de uma etapa do fluxo: concluída, atual ("você está aqui") ou a fazer, com o detalhe derivado dos dados. */
+const StageState: React.FC<{ stage: StageProgress }> = ({ stage }) => (
+  <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginTop: '2px' }}>
+    {stage.status === 'done' && (
+      <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#6ee7b7' }}>✓ Concluída</span>
+    )}
+    {stage.status === 'current' && (
+      <span className="badge badge-primary" style={{ fontSize: '0.65rem', alignSelf: 'flex-start' }}>Você está aqui</span>
+    )}
+    {stage.status === 'todo' && (
+      <span style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-dim)' }}>A fazer</span>
+    )}
+    <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', lineHeight: 1.35 }}>{stage.detail}</span>
+  </div>
+);
+
+/** A fazer fica esmaecido; a etapa atual ganha destaque. Concluída mantém o visual normal. */
+const stageCardStyle = (status: StageStatus): React.CSSProperties =>
+  status === 'todo'
+    ? { opacity: 0.55 }
+    : status === 'current'
+      ? { boxShadow: '0 0 0 1px rgba(99, 102, 241, 0.65), 0 0 18px rgba(99, 102, 241, 0.25)' }
+      : {};
 
 /** Marca um campo que o usuário ainda não preencheu, em vez de mostrar texto de preenchimento como se fosse conteúdo. */
 const NotInformed: React.FC = () => (
@@ -34,8 +64,11 @@ export const ProjectHubView: React.FC<ProjectHubViewProps> = ({
   project,
   onUpdateProject,
   onNavigateToView,
-  onOpenMindMap
+  onOpenMindMap,
+  pendingReview
 }) => {
+  const stages = stageProgress(project);
+  const reviewForProject = pendingReview && pendingReview.projectId === project.id ? pendingReview : null;
   const [isEditing, setIsEditing] = useState(false);
   const [name, setName] = useState(project.name);
   const [desc, setDesc] = useState(project.description);
@@ -130,6 +163,13 @@ export const ProjectHubView: React.FC<ProjectHubViewProps> = ({
 
       {/* Main Content Form / Display */}
       <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '20px', paddingRight: '4px' }}>
+        {/* Próximo passo do PO, derivado do estado real do projeto */}
+        <NextStepPanel
+          project={project}
+          pendingReview={reviewForProject}
+          onNavigateToView={onNavigateToView}
+        />
+
         {/* 5-Step Focused PO Workflow Pipeline */}
         <section
           aria-label="Fluxo principal do PO"
@@ -155,7 +195,7 @@ export const ProjectHubView: React.FC<ProjectHubViewProps> = ({
               id="hub-step-memory"
               onClick={() => onNavigateToView('brain_dashboard')}
               className="glass-card"
-              style={{ padding: '12px 14px', cursor: 'pointer', border: '1px solid rgba(99, 102, 241, 0.35)', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '8px' }}
+              style={{ padding: '12px 14px', cursor: 'pointer', border: '1px solid rgba(99, 102, 241, 0.35)', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '8px', ...stageCardStyle(stages[0].status) }}
             >
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                 <span className="badge badge-primary" style={{ fontSize: '0.65rem' }}>PASSO 1</span>
@@ -166,6 +206,7 @@ export const ProjectHubView: React.FC<ProjectHubViewProps> = ({
                 <p style={{ fontSize: '0.72rem', color: 'var(--text-muted)', margin: '3px 0 0 0', lineHeight: 1.35 }}>
                   Notas, decisões, stakeholders e busca semântica viva ({totalNotes} registros)
                 </p>
+                <StageState stage={stages[0]} />
               </div>
             </div>
 
@@ -174,7 +215,7 @@ export const ProjectHubView: React.FC<ProjectHubViewProps> = ({
               id="hub-launch-live-room"
               onClick={() => onNavigateToView('live_room')}
               className="glass-card"
-              style={{ padding: '12px 14px', cursor: 'pointer', border: '1px solid rgba(244, 63, 94, 0.35)', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '8px' }}
+              style={{ padding: '12px 14px', cursor: 'pointer', border: '1px solid rgba(244, 63, 94, 0.35)', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '8px', ...stageCardStyle(stages[1].status) }}
             >
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                 <span className="badge" style={{ fontSize: '0.65rem', background: 'rgba(244, 63, 94, 0.18)', color: '#fda4af' }}>PASSO 2</span>
@@ -185,6 +226,7 @@ export const ProjectHubView: React.FC<ProjectHubViewProps> = ({
                 <p style={{ fontSize: '0.72rem', color: 'var(--text-muted)', margin: '3px 0 0 0', lineHeight: 1.35 }}>
                   Microfone ao vivo, áudio Whisper ou importar transcrição ({totalTranscriptSegments} falas)
                 </p>
+                <StageState stage={stages[1]} />
               </div>
             </div>
 
@@ -193,7 +235,7 @@ export const ProjectHubView: React.FC<ProjectHubViewProps> = ({
               id="hub-step-mindmap"
               onClick={() => (onOpenMindMap ? onOpenMindMap() : onNavigateToView('live_room'))}
               className="glass-card"
-              style={{ padding: '12px 14px', cursor: 'pointer', border: '1px solid rgba(168, 85, 247, 0.35)', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '8px' }}
+              style={{ padding: '12px 14px', cursor: 'pointer', border: '1px solid rgba(168, 85, 247, 0.35)', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '8px', ...stageCardStyle(stages[2].status) }}
             >
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                 <span className="badge" style={{ fontSize: '0.65rem', background: 'rgba(168, 85, 247, 0.18)', color: '#d8b4fe' }}>PASSO 3</span>
@@ -204,6 +246,7 @@ export const ProjectHubView: React.FC<ProjectHubViewProps> = ({
                 <p style={{ fontSize: '0.72rem', color: 'var(--text-muted)', margin: '3px 0 0 0', lineHeight: 1.35 }}>
                   Refine assuntos, dores e JTBDs da reunião e envie nós ao Backlog ({totalMindMapNodes} nós)
                 </p>
+                <StageState stage={stages[2]} />
               </div>
             </div>
 
@@ -212,7 +255,7 @@ export const ProjectHubView: React.FC<ProjectHubViewProps> = ({
               id="hub-launch-backlog"
               onClick={() => onNavigateToView('backlog')}
               className="glass-card"
-              style={{ padding: '12px 14px', cursor: 'pointer', border: '1px solid rgba(16, 185, 129, 0.35)', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '8px' }}
+              style={{ padding: '12px 14px', cursor: 'pointer', border: '1px solid rgba(16, 185, 129, 0.35)', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '8px', ...stageCardStyle(stages[3].status) }}
             >
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                 <span className="badge badge-emerald" style={{ fontSize: '0.65rem' }}>PASSO 4</span>
@@ -223,6 +266,7 @@ export const ProjectHubView: React.FC<ProjectHubViewProps> = ({
                 <p style={{ fontSize: '0.72rem', color: 'var(--text-muted)', margin: '3px 0 0 0', lineHeight: 1.35 }}>
                   Higienize INVEST, Gherkin BDD, tasks de QA e duplicadas ({totalStories} histórias)
                 </p>
+                <StageState stage={stages[3]} />
               </div>
             </div>
 
@@ -231,7 +275,7 @@ export const ProjectHubView: React.FC<ProjectHubViewProps> = ({
               id="hub-launch-documentation"
               onClick={() => onNavigateToView('documentation')}
               className="glass-card"
-              style={{ padding: '12px 14px', cursor: 'pointer', border: '1px solid rgba(6, 182, 212, 0.35)', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '8px' }}
+              style={{ padding: '12px 14px', cursor: 'pointer', border: '1px solid rgba(6, 182, 212, 0.35)', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '8px', ...stageCardStyle(stages[4].status) }}
             >
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                 <span className="badge" style={{ fontSize: '0.65rem', background: 'rgba(6, 182, 212, 0.18)', color: '#67e8f9' }}>PASSO 5</span>
@@ -242,6 +286,7 @@ export const ProjectHubView: React.FC<ProjectHubViewProps> = ({
                 <p style={{ fontSize: '0.72rem', color: 'var(--text-muted)', margin: '3px 0 0 0', lineHeight: 1.35 }}>
                   Documento executivo + Especificação técnica pronta para IA implementar
                 </p>
+                <StageState stage={stages[4]} />
               </div>
             </div>
           </div>

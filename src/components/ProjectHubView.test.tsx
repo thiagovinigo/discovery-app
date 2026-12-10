@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { ProjectHubView } from './ProjectHubView';
 import { storageService } from '../services/storageService';
-import type { DiscoveryProject } from '../types/discovery';
+import type { DiscoveryProject, MeetingSession, Stakeholder, UserStory } from '../types/discovery';
+import type { PendingReview } from '../state/pendingReviewStore';
 
 let project: DiscoveryProject;
 
@@ -139,5 +140,122 @@ describe('ProjectHubView: edição', () => {
     renderHub({ ...project, prd: { ...project.prd, northStarMetric: 'Taxa de comparecimento' } });
 
     expect(screen.getByText('Taxa de comparecimento')).toBeTruthy();
+  });
+});
+
+describe('ProjectHubView: próximo passo e progresso das 5 etapas', () => {
+  const sessionWithTalk = (): MeetingSession => ({
+    id: 'sess-1', title: 'Entrevista 1', date: '01/01/2026', durationSeconds: 0, participants: [],
+    rawTranscript: [{ id: 'seg-1', speaker: 'Usuário / Stakeholder', text: 'Eu perco tempo copiando dados.', timestamp: '00:00', isFinal: true }],
+    summary: { tldr: '', mainTakeaways: [], actionItems: [], goldenQuotes: [] },
+    liveQuestions: [], painPoints: [], jtbds: [],
+    mindMapNodes: [{ id: 'root', type: 'root' }, { id: 'mm-1', type: 'topic' }] as unknown as MeetingSession['mindMapNodes'],
+    mindMapEdges: [], userFlowSteps: []
+  });
+
+  const refinedStory = (): UserStory => ({
+    id: 's1', featureId: 'f1', title: 'Exportar relatório em PDF', asA: 'diretor',
+    iWantTo: 'exportar o relatório', soThat: 'enviar ao conselho',
+    acceptanceCriteria: [], tasks: [],
+    refinement: { who: 'PO', what: 'exportar', why: 'enviar ao conselho' } as unknown as UserStory['refinement']
+  });
+
+  /** Visão concluída (stakeholder + proposta de valor), resto a fazer. */
+  const visionDone = (): DiscoveryProject => ({
+    ...project,
+    stakeholders: [{ id: 'st-1', name: 'Camila', role: 'Nutricionista' } as unknown as Stakeholder],
+    prd: { ...project.prd, valueProposition: 'Menos faltas nas consultas' }
+  });
+
+  /** Fluxo inteiro concluído: visão, captura, análise, backlog e entrega. */
+  const allDone = (): DiscoveryProject => ({
+    ...visionDone(),
+    sessions: [sessionWithTalk()],
+    epics: [{
+      id: 'e1', title: 'Relatórios', objective: 'Dar visibilidade', businessValue: '',
+      status: 'discovery',
+      validation: { status: 'validated', evidences: [] },
+      features: [{
+        id: 'f1', epicId: 'e1', title: 'Exportação', description: '', valueProposition: '', effort: 'S',
+        validation: { status: 'validated', evidences: [] },
+        userStories: [refinedStory()]
+      }]
+    }]
+  });
+
+  function renderHubWithReview(current: DiscoveryProject, pendingReview?: PendingReview | null) {
+    const onNavigateToView = vi.fn();
+    render(<ProjectHubView project={current} onUpdateProject={vi.fn()} onNavigateToView={onNavigateToView} pendingReview={pendingReview} />);
+    return onNavigateToView;
+  }
+
+  it('projeto vazio: painel pede stakeholders e a etapa 1 é a atual, com o detalhe real', () => {
+    renderHubWithReview(project);
+
+    expect(screen.getByRole('heading', { name: /Próximo passo/ })).toBeTruthy();
+    expect(screen.getByText('Cadastre as pessoas que você vai entrevistar')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Cadastrar stakeholders/ })).toBeTruthy();
+
+    expect(screen.getByText('Você está aqui')).toBeTruthy();
+    expect(screen.getByText('Nenhum stakeholder cadastrado')).toBeTruthy();
+    expect(screen.getAllByText('A fazer').length).toBe(4);
+    expect(screen.queryByText(/Concluída/)).toBeNull();
+  });
+
+  it('o painel fica no topo do Hub, antes do fluxo de 5 etapas', () => {
+    renderHubWithReview(project);
+
+    const panel = screen.getByLabelText('Próximo passo');
+    const flow = screen.getByLabelText('Fluxo principal do PO');
+    expect(panel.compareDocumentPosition(flow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('visão concluída: etapa 1 marcada como concluída e etapa 2 passa a ser a atual', () => {
+    renderHubWithReview(visionDone());
+
+    expect(screen.getByText('1 stakeholder · proposta de valor preenchida')).toBeTruthy();
+    expect(screen.getAllByText(/Concluída/).length).toBe(1);
+    expect(screen.getByText('Você está aqui')).toBeTruthy();
+    expect(screen.getAllByText('A fazer').length).toBe(3);
+    expect(screen.getByText('Nenhuma fala capturada')).toBeTruthy();
+  });
+
+  it('fluxo inteiro concluído: as 5 etapas marcadas como concluídas, nenhuma atual', () => {
+    renderHubWithReview(allDone());
+
+    expect(screen.getAllByText(/Concluída/).length).toBe(5);
+    expect(screen.queryByText('Você está aqui')).toBeNull();
+    expect(screen.queryByText('A fazer')).toBeNull();
+    expect(screen.getByText('1 história refinada ou pronta')).toBeTruthy();
+    expect(screen.getByText('Exporte PRD, SPEC e os demais documentos')).toBeTruthy();
+  });
+
+  it('o clique numa etapa continua navegando para a tela dela', () => {
+    const onNavigateToView = renderHubWithReview(allDone());
+
+    fireEvent.click(screen.getByText('4. Criar & Higienizar Backlog'));
+    expect(onNavigateToView).toHaveBeenCalledWith('backlog');
+  });
+
+  it('propostas pendentes do projeto aparecem no painel do Hub', () => {
+    const onNavigateToView = renderHubWithReview(project, {
+      projectId: project.id,
+      proposals: [{ id: 'prop-1' }, { id: 'prop-2' }]
+    } as unknown as PendingReview);
+
+    expect(screen.getByText('Revise as 2 propostas para o backlog')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /Revisar propostas/ }));
+    expect(onNavigateToView).toHaveBeenCalledWith('backlog');
+  });
+
+  it('propostas pendentes de outro projeto não aparecem no painel', () => {
+    renderHubWithReview(project, {
+      projectId: 'outro-projeto',
+      proposals: [{ id: 'prop-1' }]
+    } as unknown as PendingReview);
+
+    expect(screen.queryByText(/Revise as .* propostas/)).toBeNull();
+    expect(screen.getByText('Cadastre as pessoas que você vai entrevistar')).toBeTruthy();
   });
 });

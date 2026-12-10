@@ -21,7 +21,9 @@ import {
   Download,
   Copy,
   FileCode,
-  ListChecks
+  ListChecks,
+  Radio,
+  NotebookPen
 } from 'lucide-react';
 import { exportService } from '../services/exportService';
 
@@ -89,6 +91,9 @@ interface ProjectDocumentationViewProps {
   decisionLog: DecisionLogEntry[];
   personas?: PersonaItem[];
   bugReports?: BugReportItem[];
+  /** Estados vazios com ação: para onde levar o PO quando ainda não há o que documentar. */
+  onNavigateToLiveRoom?: () => void;
+  onNavigateToNotes?: () => void;
 }
 
 export const ProjectDocumentationView: React.FC<ProjectDocumentationViewProps> = ({
@@ -98,7 +103,9 @@ export const ProjectDocumentationView: React.FC<ProjectDocumentationViewProps> =
   leanCanvas,
   decisionLog,
   personas = [],
-  bugReports = []
+  bugReports = [],
+  onNavigateToLiveRoom,
+  onNavigateToNotes
 }) => {
   // Aba padrão é o PRD: é o propósito da tela (o menu a chama de "PRD Vivo & SPEC.md").
   // "Resumo da Reunião" continua existindo como aba — a decisão do E6.2 sobre removê-la é do PO.
@@ -312,8 +319,18 @@ export const ProjectDocumentationView: React.FC<ProjectDocumentationViewProps> =
               </div>
             </>
           ) : (
-            <div style={{ textAlign: 'center', padding: '40px', color: 'var(--text-dim)' }}>
-              Nenhuma sessão de reunião ativa no momento.
+            <div style={{ textAlign: 'center', padding: '40px 20px', color: 'var(--text-dim)' }}>
+              <Clock size={36} color="var(--accent-cyan)" style={{ margin: '0 auto 12px auto', opacity: 0.8 }} />
+              <h3 style={{ fontSize: '1.05rem', fontWeight: 700, color: 'var(--text-main)', marginBottom: '8px' }}>Nenhuma reunião para resumir</h3>
+              <p style={{ fontSize: '0.84rem', maxWidth: '440px', margin: '0 auto 16px auto' }}>
+                O resumo vive da última sessão: sem reunião gravada, não há falas, dores nem decisões para documentar.
+                Depois de gravar, a IA cria as perguntas, o mapa mental e as telas do protótipo — tudo na Sala ao Vivo.
+              </p>
+              {onNavigateToLiveRoom && (
+                <button className="btn btn-primary" onClick={onNavigateToLiveRoom} style={{ gap: '6px' }}>
+                  <Radio size={14} /> Ir para a Sala ao Vivo
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -323,8 +340,18 @@ export const ProjectDocumentationView: React.FC<ProjectDocumentationViewProps> =
       {activeTab === 'personas' && (
         <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '16px', paddingRight: '6px' }}>
           {personas.length === 0 ? (
-            <div style={{ textAlign: 'center', padding: '40px', color: 'var(--text-dim)' }}>
-              Nenhuma persona mapeada ainda. Conduza entrevistas na Sala ao Vivo para alimentar o repositório de personas vivas.
+            <div style={{ textAlign: 'center', padding: '40px 20px', color: 'var(--text-dim)' }}>
+              <Users size={36} color="var(--accent-cyan)" style={{ margin: '0 auto 12px auto', opacity: 0.8 }} />
+              <h3 style={{ fontSize: '1.05rem', fontWeight: 700, color: 'var(--text-main)', marginBottom: '8px' }}>Nenhuma persona mapeada ainda</h3>
+              <p style={{ fontSize: '0.84rem', maxWidth: '440px', margin: '0 auto 16px auto' }}>
+                Personas nascem das entrevistas: cada conversa na Sala ao Vivo alimenta este repositório com
+                objetivos, dores e JTBDs de gente real.
+              </p>
+              {onNavigateToLiveRoom && (
+                <button className="btn btn-primary" onClick={onNavigateToLiveRoom} style={{ gap: '6px' }}>
+                  <Radio size={14} /> Ir para a Sala ao Vivo
+                </button>
+              )}
             </div>
           ) : (
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '16px' }}>
@@ -720,7 +747,22 @@ export const ProjectDocumentationView: React.FC<ProjectDocumentationViewProps> =
       {/* Tab: Decision Log */}
       {activeTab === 'decisions' && (
         <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '12px', paddingRight: '6px' }}>
-          {decisionLog.map(dec => (
+          {decisionLog.length === 0 ? (
+            <div style={{ textAlign: 'center', padding: '40px 20px', color: 'var(--text-dim)' }}>
+              <History size={36} color="var(--accent-cyan)" style={{ margin: '0 auto 12px auto', opacity: 0.8 }} />
+              <h3 style={{ fontSize: '1.05rem', fontWeight: 700, color: 'var(--text-main)', marginBottom: '8px' }}>Nenhuma decisão registrada ainda</h3>
+              <p style={{ fontSize: '0.84rem', maxWidth: '440px', margin: '0 auto 16px auto' }}>
+                O Decision Log é a memória do projeto: cada decisão registrada aqui explica o porquê das escolhas
+                do backlog e do PRD. Decisões nascem das anotações — promova uma anotação a decisão.
+              </p>
+              {onNavigateToNotes && (
+                <button className="btn btn-primary" onClick={onNavigateToNotes} style={{ gap: '6px' }}>
+                  <NotebookPen size={14} /> Ir para as Anotações
+                </button>
+              )}
+            </div>
+          ) : (
+          decisionLog.map(dec => (
             <div key={dec.id} className="glass-card" style={{ padding: '14px 16px', borderLeft: '4px solid var(--accent-amber)' }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
                 <h4 style={{ fontSize: '0.92rem', fontWeight: 700 }}>{dec.decision}</h4>
@@ -739,7 +781,8 @@ export const ProjectDocumentationView: React.FC<ProjectDocumentationViewProps> =
                 <span style={{ color: '#6ee7b7' }}><strong>Impacto:</strong> {dec.consequences}</span>
               </div>
             </div>
-          ))}
+          ))
+          )}
         </div>
       )}
     </div>
