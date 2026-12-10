@@ -57,7 +57,8 @@ describe('collectAttentionItems: projeto sem dados', () => {
     expect(collectAttentionItems(project())).toEqual([]);
     expect(attentionGroups(project()).every(g => g.items.length === 0)).toBe(true);
     expect(attentionGroups(project()).map(g => g.group)).toEqual([
-      'unvalidated', 'contested', 'unansweredQuestions', 'openDecisions'
+      'unvalidated', 'contested', 'unansweredQuestions', 'openDecisions',
+      'prototypeScreenWithoutStory', 'storyWithoutPrototypeScreen'
     ]);
   });
 
@@ -231,7 +232,68 @@ describe('attentionGroups: ordem e contagem', () => {
       ['unvalidated', 3],
       ['contested', 1],
       ['unansweredQuestions', 1],
-      ['openDecisions', 1]
+      ['openDecisions', 1],
+      ['prototypeScreenWithoutStory', 0],
+      ['storyWithoutPrototypeScreen', 0]
     ]);
+  });
+});
+
+describe('collectAttentionItems: protótipo e backlog (Fase 4)', () => {
+  const protoScreen = (over: Partial<import('../types/discovery').PrototypeScreen> = {}): import('../types/discovery').PrototypeScreen => ({
+    id: 'proto-screen-st-1', stepNumber: 1, title: 'Cadastro', actor: 'Analista',
+    goal: 'Concluir o cadastro', fields: ['Campo: Nome'], primaryAction: 'Avançar',
+    secondaryActions: [], storyTitles: ['Cadastrar fornecedor'], ...over
+  });
+  const protoVersion = (screens: import('../types/discovery').PrototypeScreen[]): import('../types/discovery').PrototypeVersion => ({
+    version: 1, generatedAt: '2026-12-10T01:00:00.000Z', source: 'offline', origin: 'geração inicial', screens, html: '<html />'
+  });
+  const withPrototype = (screens: import('../types/discovery').PrototypeScreen[], epics: Epic[] = []) =>
+    project({ sessions: [session({ id: 'sess-1', title: 'Kickoff', prototypeVersions: [protoVersion(screens)] })], epics });
+
+  it('tela sem histórias vinculadas aparece no grupo de telas sem história, apontando para a sala', () => {
+    const items = collectAttentionItems(withPrototype([protoScreen({ storyTitles: [] })]));
+
+    const found = items.filter(i => i.group === 'prototypeScreenWithoutStory');
+    expect(found).toHaveLength(1);
+    expect(found[0].title).toContain('Cadastro');
+    expect(found[0].destination.view).toBe('live_room');
+    expect(found[0].destination.anchorId).toBe('sess-1');
+    expect(found[0].origin.label).toBe('Kickoff');
+  });
+
+  it('tela cujas histórias não estão no backlog aparece com os títulos no detalhe', () => {
+    const items = collectAttentionItems(withPrototype([protoScreen()]));
+
+    const found = items.filter(i => i.group === 'prototypeScreenWithoutStory');
+    expect(found).toHaveLength(1);
+    expect(found[0].detail).toContain('Cadastrar fornecedor');
+  });
+
+  it('tela com ao menos uma história no backlog não precisa de atenção', () => {
+    const items = collectAttentionItems(
+      withPrototype([protoScreen()], [epic([feature([story({ title: 'Cadastrar fornecedor' })])])])
+    );
+
+    expect(items.filter(i => i.group === 'prototypeScreenWithoutStory')).toEqual([]);
+  });
+
+  it('história do backlog sem tela no protótipo aparece no grupo de histórias sem tela, apontando para o backlog', () => {
+    const items = collectAttentionItems(
+      withPrototype([protoScreen({ storyTitles: ['Outra história'] })], [epic([feature([story()])])])
+    );
+
+    const found = items.filter(i => i.group === 'storyWithoutPrototypeScreen');
+    expect(found).toHaveLength(1);
+    expect(found[0].title).toBe('Exportar relatório em PDF');
+    expect(found[0].destination.view).toBe('backlog');
+    expect(found[0].destination.anchorId).toBe('s1');
+  });
+
+  it('sem protótipo gerado, nenhum dos dois grupos aparece — nunca inventa itens', () => {
+    const items = collectAttentionItems(project({ epics: [epic([feature([story()])])] }));
+
+    expect(items.filter(i => i.group === 'prototypeScreenWithoutStory')).toEqual([]);
+    expect(items.filter(i => i.group === 'storyWithoutPrototypeScreen')).toEqual([]);
   });
 });

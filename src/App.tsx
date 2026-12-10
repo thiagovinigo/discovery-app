@@ -143,6 +143,7 @@ export const App: React.FC = () => {
   const sessionActions = createSessionActions({
     project: activeProject,
     session: currentSession,
+    pendingReview,
     refresh,
     saveProject,
     showNotice,

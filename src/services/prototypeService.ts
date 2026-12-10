@@ -6,6 +6,8 @@ import type {
   DiscoveryProject,
   MeetingSession,
   PrototypeScreen,
+  PrototypeVersion,
+  PrototypeVersionOrigin,
   SessionPrototype,
   StoryMapCard,
   UserFlowStep
@@ -76,15 +78,19 @@ export function renderWireframeHtml(projectName: string, sessionTitle: string, s
 
   const screenPanels = screens
     .map((s, idx) => {
-      const fieldsHtml = s.fields
-        .map(
-          f => `
+      // Tela criada pelo chat nasce sem campos: estado visível, nunca campos inventados.
+      const fieldsHtml =
+        s.fields.length === 0
+          ? '<p class="no-fields">Sem campos definidos — adicione campos pelo chat do protótipo.</p>'
+          : s.fields
+              .map(
+                f => `
           <div class="field">
             <label>${escapeHtml(f)}</label>
             <input type="text" placeholder="Digite ${escapeHtml(f.toLowerCase())}..." />
           </div>`
-        )
-        .join('');
+              )
+              .join('');
 
       const storiesHtml = s.storyTitles.length
         ? `<div class="stories"><strong>Histórias atendidas nesta tela:</strong><ul>${s.storyTitles.map(t => `<li>${escapeHtml(t)}</li>`).join('')}</ul></div>`
@@ -141,6 +147,7 @@ export function renderWireframeHtml(projectName: string, sessionTitle: string, s
     .goal { margin: 0 0 14px 0; font-size: 0.84rem; color: #94a3b8; }
     .alert { background: rgba(244, 63, 94, 0.14); border: 1px solid rgba(244, 63, 94, 0.4); color: #fda4af; padding: 10px 12px; border-radius: 8px; font-size: 0.8rem; margin-bottom: 14px; }
     .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 16px; }
+    .no-fields { font-size: 0.8rem; color: #94a3b8; margin: 0 0 16px 0; }
     .field label { display: block; font-size: 0.76rem; font-weight: 600; color: #cbd5e1; margin-bottom: 4px; }
     .field input { width: 100%; padding: 8px 10px; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: #f8fafc; font-size: 0.82rem; }
     .stories { background: rgba(15, 23, 42, 0.6); border: 1px solid #334155; border-radius: 8px; padding: 10px 14px; font-size: 0.78rem; margin-bottom: 16px; }
@@ -187,7 +194,7 @@ export function buildOfflinePrototype(session: MeetingSession, projectName: stri
   };
 }
 
-function stripCodeFences(raw: string): string {
+export function stripCodeFences(raw: string): string {
   return raw
     .replace(/^```(?:html)?\s*/i, '')
     .replace(/\s*```$/i, '')
@@ -241,4 +248,106 @@ ${JSON.stringify(offline.screens, null, 2)}`;
   } catch {
     return offline;
   }
+}
+
+// =============================================================================================
+// Versionamento do protótipo (Fase 1 — protótipo vivo)
+// =============================================================================================
+
+/**
+ * Migração sem perda: sessões salvas antes do versionamento têm só `prototype`; ele vira a v1
+ * (origin 'geração inicial', mesmos generatedAt/source/screens/html). Sessões sem protótipo
+ * continuam sem nada, e sessões já versionadas voltam intactas. Também repara o espelho: se há
+ * versões mas `prototype` está ausente ou desatualizado, ele volta a espelhar a versão atual.
+ */
+export function ensurePrototypeVersions(session: MeetingSession): MeetingSession {
+  const versions = session.prototypeVersions ?? [];
+  if (versions.length > 0) {
+    const current = versions[versions.length - 1];
+    const proto = session.prototype;
+    if (
+      proto &&
+      proto.generatedAt === current.generatedAt &&
+      proto.source === current.source &&
+      proto.html === current.html
+    ) {
+      return session;
+    }
+    return {
+      ...session,
+      prototype: {
+        generatedAt: current.generatedAt,
+        source: current.source,
+        screens: current.screens,
+        html: current.html
+      }
+    };
+  }
+  if (!session.prototype) return session;
+  const proto = session.prototype;
+  return {
+    ...session,
+    prototypeVersions: [
+      {
+        version: 1,
+        generatedAt: proto.generatedAt,
+        source: proto.source,
+        origin: 'geração inicial',
+        screens: proto.screens,
+        html: proto.html
+      }
+    ]
+  };
+}
+
+/**
+ * Anexa uma nova versão (número sequencial a partir de 1) e atualiza `prototype` para o conteúdo
+ * dela (write-through): `session.prototype` SEMPRE espelha a versão atual, para os leitores
+ * existentes (PrototypeView, nextStepService) continuarem funcionando sem mudança. Nenhuma
+ * versão anterior é tocada.
+ */
+export function appendPrototypeVersion(
+  session: MeetingSession,
+  proto: SessionPrototype,
+  origin: PrototypeVersionOrigin
+): MeetingSession {
+  const migrated = ensurePrototypeVersions(session);
+  const versions = migrated.prototypeVersions ?? [];
+  const nextVersion = versions.length === 0 ? 1 : Math.max(...versions.map(v => v.version)) + 1;
+  const version: PrototypeVersion = {
+    version: nextVersion,
+    generatedAt: proto.generatedAt,
+    source: proto.source,
+    origin,
+    screens: proto.screens,
+    html: proto.html
+  };
+  return { ...migrated, prototypeVersions: [...versions, version], prototype: proto };
+}
+
+/** A versão atual do protótipo (a última), ou `undefined` quando a sessão não tem protótipo. */
+export function getCurrentPrototypeVersion(session: MeetingSession): PrototypeVersion | undefined {
+  const versions = ensurePrototypeVersions(session).prototypeVersions ?? [];
+  return versions.length > 0 ? versions[versions.length - 1] : undefined;
+}
+
+/**
+ * Restaura uma versão antiga criando uma NOVA versão com o conteúdo dela (mesmos screens/html/source,
+ * origin 'restauração', data de agora). Nunca apaga nem sobrescreve nenhuma anterior. Versão
+ * inexistente devolve a sessão (migrada) sem criar nada.
+ */
+export function restorePrototypeVersion(session: MeetingSession, versionNumber: number): MeetingSession {
+  const migrated = ensurePrototypeVersions(session);
+  const target = (migrated.prototypeVersions ?? []).find(v => v.version === versionNumber);
+  if (!target) return migrated;
+  return appendPrototypeVersion(
+    migrated,
+    {
+      generatedAt: new Date().toISOString(),
+      source: target.source,
+      screens: target.screens,
+      html: target.html
+    },
+    'restauração'
+  );
 }

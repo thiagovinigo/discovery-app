@@ -21,6 +21,8 @@ interface ProposalBase {
   label: string;
   /** Título do item onde este entra (feature de uma história, história de uma task…). */
   parentLabel?: string;
+  /** Origem e citação da mudança que gerou a proposta (ex.: "Tela 'Revisão' adicionada na v3 do protótipo"). */
+  detail?: string;
 }
 
 export interface AddProposal extends ProposalBase {
@@ -37,7 +39,13 @@ export interface UpdateProposal extends ProposalBase {
   patch: Record<string, unknown>;
 }
 
-export type Proposal = AddProposal | UpdateProposal;
+/** Proposta de excluir um item que perdeu o sentido (Fase 4 — protótipo vivo: tela removida). */
+export interface DeleteProposal extends ProposalBase {
+  kind: 'delete';
+  targetId: string;
+}
+
+export type Proposal = AddProposal | UpdateProposal | DeleteProposal;
 
 export interface ApplyOptions {
   /** Quando a revisão foi aplicada, em ISO-8601. */
@@ -271,13 +279,35 @@ function logOnly(item: object, summary: string, opts: ApplyOptions): { changes: 
 }
 
 /**
+ * Remove o item do backlog (Fase 4 — protótipo vivo). Id desconhecido não muda nada. A remoção em si
+ * não deixa histórico no item (ele some); o instantâneo do `changeWithSnapshot` é o que permite desfazer.
+ */
+function applyDelete(data: BacklogData, p: DeleteProposal): BacklogData {
+  switch (p.level) {
+    case 'okr':
+      return { ...data, okrs: data.okrs.filter(o => o.id !== p.targetId) };
+    case 'epic':
+      return { ...data, epics: data.epics.filter(e => e.id !== p.targetId) };
+    case 'feature':
+      return { ...data, epics: data.epics.map(e => ({ ...e, features: e.features.filter(f => f.id !== p.targetId) })) };
+    case 'story':
+      return { ...data, epics: mapFeatures(data.epics, f => ({ ...f, userStories: f.userStories.filter(s => s.id !== p.targetId) })) };
+    case 'task':
+      return { ...data, epics: mapStories(data.epics, s => ({ ...s, tasks: s.tasks.filter(t => t.id !== p.targetId) })) };
+  }
+}
+
+/**
  * Aplica ao backlog só as propostas aceitas (`'all'` aceita todas). Não altera o original. Itens novos ganham
  * origem com a reunião (IA por padrão, ou regras locais quando `opts.author` é 'local'); itens atualizados ganham
  * uma linha no histórico.
  */
 export function applyProposals(existing: BacklogData, proposals: Proposal[], accepted: string[] | 'all', opts: ApplyOptions): BacklogData {
   const chosen = accepted === 'all' ? proposals : proposals.filter(p => accepted.includes(p.id));
-  return chosen.reduce<BacklogData>((data, p) => (p.kind === 'add' ? applyAdd(data, p, opts) : applyUpdate(data, p, opts)), existing);
+  return chosen.reduce<BacklogData>(
+    (data, p) => (p.kind === 'add' ? applyAdd(data, p, opts) : p.kind === 'update' ? applyUpdate(data, p, opts) : applyDelete(data, p)),
+    existing
+  );
 }
 
 // ---------------------------------------------------------------------------------------------

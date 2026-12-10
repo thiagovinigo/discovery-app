@@ -1,6 +1,7 @@
 import { DiscoveryProject, MeetingSession } from '../types/discovery';
 import { newId } from './ids';
 import { applyBlueprintToNewProject, type ProjectBlueprintId } from './projectBlueprints';
+import { ensurePrototypeVersions } from './prototypeService';
 
 const STORAGE_KEY_PROJECTS = 'discovery_done_projects_v1';
 const STORAGE_KEY_ACTIVE_PROJECT_ID = 'discovery_done_active_project_id_v1';
@@ -108,7 +109,9 @@ export const storageService = {
         bugReports: p.bugReports ?? [],
         stakeholders: p.stakeholders ?? [],
         notes: p.notes ?? [],
-        scheduledMeetings: p.scheduledMeetings ?? []
+        scheduledMeetings: p.scheduledMeetings ?? [],
+        // Protótipo legado (só `prototype`) vira a v1 na leitura, sem perder dados.
+        sessions: (p.sessions ?? []).map(ensurePrototypeVersions)
       }));
     } catch (e) {
       console.error('Erro ao ler projetos do storage:', e);

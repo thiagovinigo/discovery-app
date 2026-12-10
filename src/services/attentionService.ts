@@ -1,28 +1,42 @@
 import { validationOf } from './backlogItemService';
+import { sameTitle } from './backlogProposals';
+import { getCurrentPrototypeVersion } from './prototypeService';
 import type { AppView } from '../components/Sidebar';
 import type {
   BacklogMeta,
   DecisionLogEntry,
   DiscoveryProject,
   Epic,
+  MeetingSession,
+  PrototypeScreen,
   ValidationEvidence
 } from '../types/discovery';
 
-export type AttentionGroup = 'unvalidated' | 'contested' | 'unansweredQuestions' | 'openDecisions';
+export type AttentionGroup =
+  | 'unvalidated'
+  | 'contested'
+  | 'unansweredQuestions'
+  | 'openDecisions'
+  | 'prototypeScreenWithoutStory'
+  | 'storyWithoutPrototypeScreen';
 
 /** Rótulo de cada grupo, na ordem em que o painel os mostra. */
 export const ATTENTION_GROUP_LABELS: Record<AttentionGroup, string> = {
   unvalidated: 'Hipóteses sem validação',
   contested: 'Histórias contestadas',
   unansweredQuestions: 'Perguntas sem resposta',
-  openDecisions: 'Decisões em aberto'
+  openDecisions: 'Decisões em aberto',
+  prototypeScreenWithoutStory: 'Telas do protótipo sem história',
+  storyWithoutPrototypeScreen: 'Histórias do backlog sem tela no protótipo'
 };
 
 export const ATTENTION_GROUP_ORDER: AttentionGroup[] = [
   'unvalidated',
   'contested',
   'unansweredQuestions',
-  'openDecisions'
+  'openDecisions',
+  'prototypeScreenWithoutStory',
+  'storyWithoutPrototypeScreen'
 ];
 
 export interface AttentionItem {
@@ -166,22 +180,91 @@ function openDecisionItems(decisionLog: DecisionLogEntry[]): AttentionItem[] {
     }));
 }
 
+interface SessionPrototypeScreens {
+  session: MeetingSession;
+  screens: PrototypeScreen[];
+}
+
+/** Telas da versão atual do protótipo de cada sessão que já gerou um (Fase 4). Sem protótipo, nada. */
+function currentPrototypeScreens(project: DiscoveryProject): SessionPrototypeScreens[] {
+  return (project.sessions ?? []).flatMap(sess => {
+    const current = getCurrentPrototypeVersion(sess);
+    return current && current.screens.length > 0 ? [{ session: sess, screens: current.screens }] : [];
+  });
+}
+
+/**
+ * Telas do protótipo sem história correspondente no backlog (Fase 4): nenhuma das histórias
+ * vinculadas à tela está no backlog — ou a tela não tem histórias vinculadas. Aponta para a sala.
+ */
+function prototypeScreenItems(project: DiscoveryProject, withPrototype: SessionPrototypeScreens[]): AttentionItem[] {
+  const stories = (project.epics ?? []).flatMap(e => e.features).flatMap(f => f.userStories);
+  const items: AttentionItem[] = [];
+  for (const { session: sess, screens } of withPrototype) {
+    for (const screen of screens) {
+      if (screen.storyTitles.some(t => stories.some(s => sameTitle(s.title, t)))) continue;
+      items.push({
+        id: `att-proto-screen-${sess.id}-${screen.id}`,
+        group: 'prototypeScreenWithoutStory' as const,
+        title: `Tela ${screen.stepNumber}: ${screen.title}`,
+        detail:
+          screen.storyTitles.length === 0
+            ? 'Tela sem histórias vinculadas no protótipo — proponha ao backlog ou vincule uma história.'
+            : `Histórias vinculadas não estão no backlog: ${screen.storyTitles.join(', ')}.`,
+        origin: { kind: 'session' as const, id: sess.id, label: sess.title },
+        destination: { view: 'live_room' as const, anchorId: sess.id }
+      });
+    }
+  }
+  return items;
+}
+
+/**
+ * Histórias do backlog sem tela no protótipo (Fase 4): nenhum `storyTitles` de nenhuma sessão
+ * casa com o título da história. Só existe quando há protótipo gerado; sem protótipo, nada aparece.
+ */
+function storyWithoutScreenItems(project: DiscoveryProject, withPrototype: SessionPrototypeScreens[]): AttentionItem[] {
+  if (withPrototype.length === 0) return [];
+  const referenced = withPrototype.flatMap(({ screens }) => screens.flatMap(s => s.storyTitles));
+  const items: AttentionItem[] = [];
+  for (const epic of project.epics ?? []) {
+    for (const feature of epic.features) {
+      for (const story of feature.userStories) {
+        if (referenced.some(t => sameTitle(t, story.title))) continue;
+        items.push({
+          id: `att-story-no-screen-${story.id}`,
+          group: 'storyWithoutPrototypeScreen' as const,
+          title: story.title,
+          detail: 'História sem tela correspondente no protótipo.',
+          origin: { kind: 'backlog-item' as const, id: story.id, label: `História em "${feature.title}"` },
+          destination: { view: 'backlog' as const, anchorId: story.id }
+        });
+      }
+    }
+  }
+  return items;
+}
+
 /**
  * O que precisa da atenção do PO, derivado só do projeto — sem inventar nada: hipótese sem validação no backlog,
- * história contestada, pergunta sem resposta de reunião antiga (nunca a da sala ativa) e decisão em revisão.
- * Sem dados, devolve lista vazia. Não altera o projeto.
+ * história contestada, pergunta sem resposta de reunião antiga (nunca a da sala ativa), decisão em revisão,
+ * tela do protótipo sem história correspondente e história do backlog sem tela no protótipo (só quando há
+ * protótipo gerado). Sem dados, devolve lista vazia. Não altera o projeto.
  */
 export function collectAttentionItems(project: DiscoveryProject): AttentionItem[] {
   const epics = project.epics ?? [];
+  const withPrototype = currentPrototypeScreens(project);
   return [
     ...unvalidatedItems(epics),
     ...contestedItems(epics),
     ...unansweredQuestionItems(project),
-    ...openDecisionItems(project.decisionLog ?? [])
+    ...openDecisionItems(project.decisionLog ?? []),
+    ...prototypeScreenItems(project, withPrototype),
+    ...storyWithoutScreenItems(project, withPrototype)
   ];
 }
 
-/** Os quatro grupos na ordem fixa do painel, mesmo vazios, para o painel mostrar a contagem de cada um. */
+/** Os grupos na ordem fixa do painel, mesmo vazios, para o painel mostrar a contagem de cada um. */
 export function attentionGroups(project: DiscoveryProject): AttentionGroupSummary[] {
   const items = collectAttentionItems(project);
   return ATTENTION_GROUP_ORDER.map(group => ({

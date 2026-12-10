@@ -209,6 +209,17 @@ describe('applyProposals', () => {
     expect(added.origin?.author).toBe('ai');
     expect(added.features[0].userStories[0].tasks[0].origin?.author).toBe('ai');
   });
+
+  it('excluir remove só a história aceita, sem tocar as outras (Fase 4 — protótipo vivo)', () => {
+    const existing = data([epic('E', [feature('F', [story('Manter'), story('Remover')])])]);
+    const remove = { id: 'delete:story:s-Remover', kind: 'delete' as const, level: 'story' as const, label: 'Remover', targetId: 's-Remover' };
+
+    const result = applyProposals(existing, [remove], [remove.id], NOW);
+
+    expect(result.epics[0].features[0].userStories.map(s => s.title)).toEqual(['Manter']);
+    expect(applyProposals(existing, [remove], [], NOW)).toEqual(existing);
+    expect(applyProposals(existing, [{ ...remove, targetId: 'inexistente' }], 'all', NOW)).toEqual(existing);
+  });
 });
 
 describe('proposalsForMeetingType', () => {

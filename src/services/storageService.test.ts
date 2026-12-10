@@ -93,6 +93,28 @@ describe('storageService: projetos', () => {
     expect(reloaded.name).toBe('Renomeado');
     expect(reloaded.updatedAt).not.toBe('2000-01-01T00:00:00.000Z');
   });
+
+  it('ao ler, migra o protótipo legado da sessão para a v1 sem perder dados', () => {
+    const project = storageService.createNewProject('P', '');
+    storageService.createNewSession(project.id, 'Entrevista 1');
+    // Simula dados salvos antes do versionamento: prototype sem prototypeVersions.
+    const raw = JSON.parse(localStorage.getItem('discovery_done_projects_v1')!) as any[];
+    raw[0].sessions[0].prototype = {
+      generatedAt: '2026-11-04T19:00:00.000Z',
+      source: 'offline',
+      screens: [],
+      html: '<h1>legado</h1>'
+    };
+    localStorage.setItem('discovery_done_projects_v1', JSON.stringify(raw));
+
+    const loaded = storageService.getAllProjects()[0].sessions[0];
+    expect(loaded.prototypeVersions).toHaveLength(1);
+    expect(loaded.prototypeVersions![0].version).toBe(1);
+    expect(loaded.prototypeVersions![0].origin).toBe('geração inicial');
+    expect(loaded.prototypeVersions![0].generatedAt).toBe('2026-11-04T19:00:00.000Z');
+    expect(loaded.prototypeVersions![0].html).toBe('<h1>legado</h1>');
+    expect(loaded.prototype?.html).toBe('<h1>legado</h1>');
+  });
 });
 
 describe('storageService: chaves de API', () => {

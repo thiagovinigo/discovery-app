@@ -193,6 +193,99 @@ describe('revisão do que a IA propôs', () => {
   });
 });
 
+describe('protótipo desatualizado (Fase 4)', () => {
+  /** Sessão com protótipo cuja tela atende a história 'Gerenciar relatórios'. */
+  const seedSessionWithPrototype = () => {
+    storageService.updateProject(projectId, p => ({
+      ...p,
+      sessions: [
+        {
+          id: 'sess-1', title: 'Entrevista', date: '01/01/2026', durationSeconds: 0, participants: [],
+          rawTranscript: [], summary: { tldr: '', mainTakeaways: [], actionItems: [], goldenQuotes: [] },
+          liveQuestions: [], painPoints: [], jtbds: [], mindMapNodes: [], mindMapEdges: [],
+          userFlowSteps: [{ id: 'st-1', stepNumber: 1, title: 'Cadastro', actor: 'Analista', systemAction: '', frictionLevel: 'smooth' }],
+          prototypeVersions: [
+            {
+              version: 1, generatedAt: '2026-12-10T01:00:00.000Z', source: 'offline', origin: 'geração inicial',
+              screens: [
+                {
+                  id: 'proto-screen-st-1', stepNumber: 1, title: 'Cadastro', actor: 'Analista', goal: 'g',
+                  fields: [], primaryAction: 'Avançar', secondaryActions: [], storyTitles: ['Gerenciar relatórios']
+                }
+              ],
+              html: '<html/>'
+            }
+          ]
+        } as unknown as MeetingSession
+      ]
+    }));
+  };
+
+  it('aplicar a exclusão de uma história marca a tela do protótipo como desatualizada', () => {
+    seedSessionWithPrototype();
+    const remove: Proposal = { id: 'delete:story:s1', kind: 'delete', level: 'story', label: 'Gerenciar relatórios', targetId: 's1' };
+    const { actions } = setup(
+      { pendingReview: { projectId, sessionId: 'sess-1', source: 'offline', proposals: [remove] } },
+      [epicWith([story()])]
+    );
+
+    actions.handleApplyReview([remove.id]);
+
+    expect(load().epics[0].features[0].userStories).toEqual([]);
+    expect(load().sessions[0].prototypeStaleScreens).toEqual([
+      { screenId: 'proto-screen-st-1', storyTitle: 'Gerenciar relatórios', reason: 'deleted' }
+    ]);
+  });
+
+  it('aplicar a renomeação de uma história marca a tela com o título novo', () => {
+    seedSessionWithPrototype();
+    const rename: Proposal = {
+      id: 'update:story:s1', kind: 'update', level: 'story', label: 'Gerenciar relatórios', targetId: 's1',
+      changes: [{ field: 'title', label: 'Título', before: 'Gerenciar relatórios', after: 'Gerenciar relatórios mensais' }],
+      patch: { title: 'Gerenciar relatórios mensais' }
+    };
+    const { actions } = setup(
+      { pendingReview: { projectId, sessionId: 'sess-1', source: 'offline', proposals: [rename] } },
+      [epicWith([story()])]
+    );
+
+    actions.handleApplyReview([rename.id]);
+
+    expect(load().epics[0].features[0].userStories[0].title).toBe('Gerenciar relatórios mensais');
+    expect(load().sessions[0].prototypeStaleScreens).toEqual([
+      { screenId: 'proto-screen-st-1', storyTitle: 'Gerenciar relatórios', reason: 'renamed', newTitle: 'Gerenciar relatórios mensais' }
+    ]);
+  });
+
+  it('fatiar a história marca a tela, porque o título original some', () => {
+    seedSessionWithPrototype();
+    const original = story();
+    const { actions } = setup({ slicingStory: original }, [epicWith([original])]);
+
+    actions.handleSliceStory([
+      { title: 'Parte a', storyPoints: 2, criteriaIds: ['a'], taskIds: [] },
+      { title: 'Parte b', storyPoints: 2, criteriaIds: ['b'], taskIds: [] }
+    ]);
+
+    expect(load().epics[0].features[0].userStories.map(s => s.title)).toEqual(['Parte a', 'Parte b']);
+    expect(load().sessions[0].prototypeStaleScreens).toEqual([
+      { screenId: 'proto-screen-st-1', storyTitle: 'Gerenciar relatórios', reason: 'deleted' }
+    ]);
+  });
+
+  it('mesclar duplicadas não marca a tela: o título sobrevive na história que fica', () => {
+    seedSessionWithPrototype();
+    const a = story({ id: 'a', title: 'Exportar relatório em PDF' });
+    const b = story({ id: 'b', title: 'Exportar o relatório em PDF' });
+    const { actions } = setup({}, [epicWith([a, b])]);
+
+    actions.handleMergeDuplicate('a', 'b');
+
+    expect(load().epics[0].features[0].userStories.map(s => s.id)).toEqual(['a']);
+    expect(load().sessions[0].prototypeStaleScreens ?? []).toEqual([]);
+  });
+});
+
 describe('gerar propostas com a IA', () => {
   it('guarda o pacote de propostas para revisar e abre o backlog, sem alterar o backlog', async () => {
     generateMock.mockResolvedValue({ okrs: [], epics: [epicWith([story()])], prd: load().prd, source: 'ai' } as never);

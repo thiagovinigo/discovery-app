@@ -1,29 +1,101 @@
 import React, { useMemo, useState } from 'react';
-import { Code2, Download, FileDown, Loader2, Monitor, RefreshCw, Sparkles } from 'lucide-react';
+import { AlertTriangle, Code2, Download, FileDown, GitCompare, Loader2, Monitor, RefreshCw, Send, Sparkles } from 'lucide-react';
 import { exportHtmlToPdf } from '../services/minutesService';
-import { buildOfflinePrototype } from '../services/prototypeService';
-import type { MeetingSession } from '../types/discovery';
+import { buildOfflinePrototype, ensurePrototypeVersions } from '../services/prototypeService';
+import { diffPrototypeVersions } from '../services/prototypeDiffService';
+import type { ChatEditProposal } from '../services/prototypeChatService';
+import { PrototypeChatPanel } from './PrototypeChatPanel';
+import { PrototypeCompareView } from './PrototypeCompareView';
+import type { DiscoveryProject, MeetingSession } from '../types/discovery';
 
 interface PrototypeViewProps {
   session: MeetingSession;
   projectName: string;
+  /** Projeto completo: o chat precisa dele para a chamada de IA (Fase 3). Sem ele, o chat não aparece. */
+  project?: DiscoveryProject;
   isGenerating: boolean;
   onGenerateOffline: () => void;
   onGenerateAI: () => void;
+  /** Restaura a versão escolhida criando uma nova versão com o conteúdo dela (Fase 1). */
+  onRestoreVersion?: (versionNumber: number) => void;
+  /** Aplica uma proposta do chat criando uma nova versão com origin 'chat' (Fase 3). */
+  onApplyChatEdit?: (proposal: ChatEditProposal) => void;
+  /** Envia as mudanças da versão atual para a revisão do backlog (Fase 4). */
+  onProposeToBacklog?: () => void;
+  /** Regenera uma tela marcada como desatualizada (Fase 4). */
+  onRegenerateStaleScreen?: (screenId: string) => void;
 }
 
 export const PrototypeView: React.FC<PrototypeViewProps> = ({
   session,
   projectName,
+  project,
   isGenerating,
   onGenerateOffline,
-  onGenerateAI
+  onGenerateAI,
+  onRestoreVersion,
+  onApplyChatEdit,
+  onProposeToBacklog,
+  onRegenerateStaleScreen
 }) => {
-  const proto = useMemo(
-    () => session.prototype ?? buildOfflinePrototype(session, projectName),
-    [session, projectName]
+  // Sessões legadas (só `prototype`) aparecem como v1; sem protótipo, nada muda.
+  const versions = useMemo(
+    () => ensurePrototypeVersions(session).prototypeVersions ?? [],
+    [session]
   );
+  const currentVersionNumber = versions.length > 0 ? versions[versions.length - 1].version : undefined;
+  const [selectedVersionNumber, setSelectedVersionNumber] = useState<number | undefined>(currentVersionNumber);
+  // Uma versão nova (gerar ou restaurar) passa a ser a exibida; trocar manualmente não é desfeita.
+  // Ajuste durante a renderização (padrão recomendado quando o estado deriva de uma prop que muda):
+  // sem efeito, sem render em cascata.
+  const [prevCurrentVersionNumber, setPrevCurrentVersionNumber] = useState<number | undefined>(currentVersionNumber);
+  if (prevCurrentVersionNumber !== currentVersionNumber) {
+    setPrevCurrentVersionNumber(currentVersionNumber);
+    setSelectedVersionNumber(currentVersionNumber);
+  }
+  const selectedVersion = versions.find(v => v.version === selectedVersionNumber) ?? versions[versions.length - 1];
+  const [confirmingRestore, setConfirmingRestore] = useState(false);
+  // Comparação lado a lado (Fase 2): abre a PrototypeCompareView e voltar fecha.
+  const [comparing, setComparing] = useState(false);
+
+  // Diff da versão atual com a anterior (Fase 4): só há o que propor ao backlog quando se está
+  // olhando a versão atual e ela mudou em relação à anterior.
+  const currentVersion = versions[versions.length - 1];
+  const previousVersion = versions.length >= 2 ? versions[versions.length - 2] : undefined;
+  const currentDiff = useMemo(
+    () =>
+      previousVersion && currentVersion && selectedVersion?.version === currentVersion.version
+        ? diffPrototypeVersions(previousVersion, currentVersion)
+        : null,
+    [previousVersion, currentVersion, selectedVersion]
+  );
+
+  const proto = useMemo(() => {
+    if (selectedVersion) {
+      return {
+        generatedAt: selectedVersion.generatedAt,
+        source: selectedVersion.source,
+        screens: selectedVersion.screens,
+        html: selectedVersion.html
+      };
+    }
+    return session.prototype ?? buildOfflinePrototype(session, projectName);
+  }, [selectedVersion, session, projectName]);
   const [selectedScreenIdx, setSelectedScreenIdx] = useState(0);
+
+  const handleSelectVersion = (versionNumber: number) => {
+    setSelectedVersionNumber(versionNumber);
+    setSelectedScreenIdx(0);
+    setConfirmingRestore(false);
+  };
+
+  const handleConfirmRestore = () => {
+    if (!selectedVersion || !onRestoreVersion) return;
+    onRestoreVersion(selectedVersion.version);
+    setConfirmingRestore(false);
+  };
+
+  const formatVersionDate = (iso: string) => new Date(iso).toLocaleString('pt-BR');
 
   const slug = session.title.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'discovery';
 
@@ -57,6 +129,15 @@ export const PrototypeView: React.FC<PrototypeViewProps> = ({
   }
 
   const activeScreen = proto.screens[selectedScreenIdx] ?? proto.screens[0];
+
+  // Telas marcadas como desatualizadas por uma mudança no backlog (Fase 4).
+  const staleScreens = session.prototypeStaleScreens ?? [];
+  const staleOf = (screenId: string) => staleScreens.filter(e => e.screenId === screenId);
+  const activeStale = activeScreen ? staleOf(activeScreen.id) : [];
+
+  if (comparing) {
+    return <PrototypeCompareView versions={versions} onClose={() => setComparing(false)} />;
+  }
 
   return (
     <section aria-label="Protótipo da sessão" className="glass-panel" style={{ padding: '14px', display: 'flex', flexDirection: 'column', gap: '10px', height: '100%', overflowY: 'auto' }}>
@@ -121,8 +202,88 @@ export const PrototypeView: React.FC<PrototypeViewProps> = ({
           >
             <FileDown size={12} /> Exportar PDF
           </button>
+          {versions.length > 0 && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => setComparing(true)}
+              style={{ fontSize: '0.74rem', padding: '5px 10px', gap: '5px' }}
+            >
+              <GitCompare size={12} /> Comparar versões
+            </button>
+          )}
+          {currentDiff?.hasChanges && onProposeToBacklog && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={onProposeToBacklog}
+              title={`${currentDiff.changes.length} ${currentDiff.changes.length === 1 ? 'mudança' : 'mudanças'} em relação à v${currentDiff.oldVersion} — envia propostas para a revisão do backlog`}
+              style={{ fontSize: '0.74rem', padding: '5px 10px', gap: '5px' }}
+            >
+              <Send size={12} /> Propor ao backlog ({currentDiff.changes.length})
+            </button>
+          )}
         </div>
       </div>
+
+      {/* Versões do protótipo (Fase 1): trocar de versão só muda o que é exibido, sem apagar nada */}
+      {versions.length > 0 && selectedVersion && (
+        <div role="group" aria-label="Versões do protótipo" style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
+          <span style={{ fontSize: '0.73rem', fontWeight: 700, color: 'var(--text-muted)' }}>Versão:</span>
+          {versions.map(v => (
+            <button
+              key={v.version}
+              type="button"
+              onClick={() => handleSelectVersion(v.version)}
+              aria-pressed={v.version === selectedVersion.version}
+              title={`v${v.version} · ${v.source === 'ai' ? 'gerado com IA' : 'wireframe offline'} · ${v.origin}`}
+              style={{
+                padding: '4px 10px',
+                borderRadius: '6px',
+                fontSize: '0.73rem',
+                fontWeight: 700,
+                cursor: 'pointer',
+                background: v.version === selectedVersion.version ? 'rgba(99, 102, 241, 0.25)' : 'rgba(255,255,255,0.05)',
+                color: v.version === selectedVersion.version ? '#c4b5fd' : 'var(--text-muted)',
+                border: v.version === selectedVersion.version ? '1px solid rgba(99, 102, 241, 0.45)' : '1px solid transparent'
+              }}
+            >
+              v{v.version} · {v.source} · {v.origin} · {formatVersionDate(v.generatedAt)}
+            </button>
+          ))}
+          {selectedVersion.version !== currentVersionNumber && onRestoreVersion && (
+            confirmingRestore ? (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={handleConfirmRestore}
+                  style={{ fontSize: '0.74rem', padding: '5px 10px' }}
+                >
+                  Confirmar restauração da v{selectedVersion.version}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setConfirmingRestore(false)}
+                  style={{ fontSize: '0.74rem', padding: '5px 10px' }}
+                >
+                  Cancelar
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setConfirmingRestore(true)}
+                style={{ fontSize: '0.74rem', padding: '5px 10px' }}
+              >
+                Restaurar esta versão
+              </button>
+            )
+          )}
+        </div>
+      )}
 
       {/* Navegação rápida entre as telas estruturadas do wireframe */}
       {proto.screens.length > 0 && (
@@ -132,6 +293,7 @@ export const PrototypeView: React.FC<PrototypeViewProps> = ({
               key={sc.id}
               type="button"
               onClick={() => setSelectedScreenIdx(idx)}
+              title={staleOf(sc.id).length > 0 ? 'Tela desatualizada: uma história que ela atendia mudou no backlog' : undefined}
               style={{
                 padding: '4px 10px',
                 borderRadius: '6px',
@@ -140,10 +302,15 @@ export const PrototypeView: React.FC<PrototypeViewProps> = ({
                 cursor: 'pointer',
                 background: idx === selectedScreenIdx ? 'rgba(99, 102, 241, 0.25)' : 'rgba(255,255,255,0.05)',
                 color: idx === selectedScreenIdx ? '#c4b5fd' : 'var(--text-muted)',
-                border: idx === selectedScreenIdx ? '1px solid rgba(99, 102, 241, 0.45)' : '1px solid transparent'
+                border: staleOf(sc.id).length > 0
+                  ? '1px solid rgba(245, 158, 11, 0.6)'
+                  : idx === selectedScreenIdx ? '1px solid rgba(99, 102, 241, 0.45)' : '1px solid transparent'
               }}
             >
               Tela {sc.stepNumber}: {sc.title}
+              {staleOf(sc.id).length > 0 && (
+                <span style={{ color: '#fcd34d' }}> · desatualizada</span>
+              )}
             </button>
           ))}
         </div>
@@ -166,6 +333,37 @@ export const PrototypeView: React.FC<PrototypeViewProps> = ({
         </div>
       )}
 
+      {/* Tela desatualizada por uma mudança no backlog (Fase 4): regenerar remonta o wireframe */}
+      {activeScreen && activeStale.length > 0 && (
+        <div
+          role="alert"
+          style={{ padding: '10px 12px', borderRadius: '8px', background: 'rgba(245, 158, 11, 0.08)', border: '1px solid rgba(245, 158, 11, 0.4)', fontSize: '0.78rem', display: 'flex', flexDirection: 'column', gap: '6px' }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#fcd34d', fontWeight: 700 }}>
+            <AlertTriangle size={14} /> Tela desatualizada
+          </div>
+          {activeStale.map(entry => (
+            <span key={`${entry.screenId}-${entry.storyTitle}`} style={{ color: 'var(--text-muted)' }}>
+              {entry.reason === 'deleted'
+                ? `A história "${entry.storyTitle}" foi excluída do backlog.`
+                : `A história "${entry.storyTitle}" foi renomeada para "${entry.newTitle}" no backlog.`}
+            </span>
+          ))}
+          {onRegenerateStaleScreen && (
+            <div>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => onRegenerateStaleScreen(activeScreen.id)}
+                style={{ fontSize: '0.74rem', padding: '5px 10px', gap: '5px' }}
+              >
+                <RefreshCw size={12} /> Regenerar tela desatualizada
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Quadro isolado (sandbox): o HTML da IA ou do wireframe nunca roda fora do sandbox */}
       <div style={{ flex: 1, minHeight: '340px', borderRadius: '10px', overflow: 'hidden', border: '1px solid var(--border-subtle)', background: '#0f172a' }}>
         <iframe
@@ -175,6 +373,17 @@ export const PrototypeView: React.FC<PrototypeViewProps> = ({
           style={{ width: '100%', height: '100%', minHeight: '340px', border: 'none' }}
         />
       </div>
+
+      {/* Chat para alterar o protótipo (Fase 3): a base é sempre a versão atual (a última) */}
+      {project && onApplyChatEdit && versions.length > 0 && (
+        <PrototypeChatPanel
+          project={project}
+          session={session}
+          currentVersion={versions[versions.length - 1]}
+          onApplyProposal={onApplyChatEdit}
+          onRestoreVersion={onRestoreVersion}
+        />
+      )}
     </section>
   );
 };

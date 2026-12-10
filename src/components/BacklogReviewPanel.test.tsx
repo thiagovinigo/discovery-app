@@ -12,6 +12,10 @@ const updateStory: Proposal = {
   changes: [{ field: 'iWantTo', label: 'Quero', before: 'exportar em PDF', after: 'exportar em PDF e Excel' }]
 };
 const addTask: Proposal = { id: 'add:task:s2:testar', kind: 'add', level: 'task', label: 'Testar', parentId: 's2', parentLabel: 'Exportar PDF', item: { id: 't1', title: 'Testar', type: 'qa', status: 'todo' } };
+const deleteStory: Proposal = {
+  id: 'delete:story:s3', kind: 'delete', level: 'story', label: 'Pagar fatura', parentLabel: 'Relatórios', targetId: 's3',
+  detail: "Tela 'Pagamento' removida na v2 do protótipo; a história não é usada por nenhuma outra tela."
+};
 
 function renderPanel(proposals: Proposal[]) {
   const handlers = { onApply: vi.fn(), onDiscard: vi.fn() };
@@ -68,6 +72,21 @@ describe('BacklogReviewPanel', () => {
     renderPanel([updateStory]);
 
     expect((screen.getByRole('button', { name: 'Aplicar selecionadas (0)' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('exclusão de história vem desmarcada, mostra a citação da mudança e conta no resumo', () => {
+    renderPanel([addStory, deleteStory]);
+
+    expect(screen.getByText('2 propostas: 1 nova e 1 exclusão em itens seus')).toBeTruthy();
+    expect((screen.getByLabelText(/Excluir história: Pagar fatura/) as HTMLInputElement).checked).toBe(false);
+    expect(screen.getByText(/Tela 'Pagamento' removida na v2 do protótipo/)).toBeTruthy();
+    expect(screen.getByText('Esta história será removida do backlog se você aceitar.')).toBeTruthy();
+  });
+
+  it('mostra a origem da proposta de atualização quando ela vem do protótipo', () => {
+    renderPanel([{ ...updateStory, detail: 'Protótipo v2 — Tela 1 alterada: título alterado' }]);
+
+    expect(screen.getByText('Protótipo v2 — Tela 1 alterada: título alterado')).toBeTruthy();
   });
 
   it('"Descartar tudo" avisa a tela e não aplica nada', () => {

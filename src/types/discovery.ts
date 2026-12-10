@@ -118,6 +118,39 @@ export interface SessionPrototype {
   html: string;
 }
 
+/** Origem de uma versão do protótipo: como ela nasceu (Fase 1 — protótipo vivo). */
+export type PrototypeVersionOrigin = 'geração inicial' | 'chat' | 'mudança no backlog' | 'restauração';
+
+/**
+ * Tela do protótipo marcada como desatualizada por uma mudança no backlog (Fase 4 — protótipo vivo):
+ * a história que a tela atendia foi excluída ou renomeada. A marcação some quando a tela é
+ * regenerada ou quando a história volta a corresponder. Telas nunca são apagadas por isso.
+ */
+export interface PrototypeStaleScreen {
+  /** Id da tela na versão atual do protótipo. */
+  screenId: string;
+  /** Título da história (como estava na tela) que foi excluída ou renomeada no backlog. */
+  storyTitle: string;
+  reason: 'deleted' | 'renamed';
+  /** Título novo da história, só quando `reason` é 'renamed'. */
+  newTitle?: string;
+}
+
+/**
+ * Uma versão do protótipo navegável (Fase 1 — protótipo vivo): número sequencial a partir de 1,
+ * quando e como foi gerada, e o conteúdo (telas estruturadas + HTML). Restaurar nunca apaga nem
+ * sobrescreve nenhuma anterior: cria uma nova versão copiando a antiga.
+ */
+export interface PrototypeVersion {
+  version: number;
+  /** ISO-8601 de quando a versão foi gerada. */
+  generatedAt: string;
+  source: 'offline' | 'ai';
+  origin: PrototypeVersionOrigin;
+  screens: PrototypeScreen[];
+  html: string;
+}
+
 export interface AcceptanceCriteria {
   id: string;
   scenario: string;
@@ -351,8 +384,18 @@ export interface MeetingSession {
   storyMapCards?: StoryMapCard[];
   /** Ids de cartões derivados do story map que o usuário apagou, para a análise não os recriar. */
   storyMapHiddenIds?: string[];
-  /** Protótipo navegável gerado a partir do story map e da jornada (E12.3). */
+  /** Protótipo navegável gerado a partir do story map e da jornada (E12.3). Espelha sempre a versão atual. */
   prototype?: SessionPrototype;
+  /**
+   * Histórico de versões do protótipo (Fase 1 — protótipo vivo). Opcional: sessões antigas têm só
+   * `prototype`, que vira a v1 na leitura (`ensurePrototypeVersions`), sem perder dados.
+   */
+  prototypeVersions?: PrototypeVersion[];
+  /**
+   * Telas da versão atual do protótipo desatualizadas por uma mudança no backlog (Fase 4).
+   * Opcional: sessões antigas não têm o campo, o que significa "nenhuma tela desatualizada".
+   */
+  prototypeStaleScreens?: PrototypeStaleScreen[];
   /** Stakeholders cadastrados que participam desta reunião. */
   participantIds?: string[];
   /** Stakeholder que está falando agora; as próximas falas de "Usuário / Stakeholder" levam este id. */

@@ -171,6 +171,10 @@ export const AppRoutes: React.FC<AppRoutesProps> = ({
     handleProposeMindMapNodeToBacklog,
     handleGenerateOfflinePrototype,
     handleGenerateAIPrototype,
+    handleRestorePrototypeVersion,
+    handleApplyPrototypeChatEdit,
+    handleProposePrototypeToBacklog,
+    handleRegenerateStaleScreen,
     handleReportBug
   } = sessionActions;
   const {
@@ -379,6 +383,10 @@ export const AppRoutes: React.FC<AppRoutesProps> = ({
             onProposeMindMapNodeToBacklog={handleProposeMindMapNodeToBacklog}
             onGenerateOfflinePrototype={handleGenerateOfflinePrototype}
             onGenerateAIPrototype={handleGenerateAIPrototype}
+            onRestorePrototypeVersion={handleRestorePrototypeVersion}
+            onApplyPrototypeChatEdit={handleApplyPrototypeChatEdit}
+            onProposePrototypeToBacklog={handleProposePrototypeToBacklog}
+            onRegenerateStaleScreen={handleRegenerateStaleScreen}
             onGenerateMinutes={handleGenerateMinutes}
             onGenerateMinutesAI={handleGenerateMinutesAI}
             pendingProposals={

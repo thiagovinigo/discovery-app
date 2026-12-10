@@ -1,5 +1,6 @@
 import { planBacklogMerge } from '../services/backlogMerge';
 import { applyProposals, mergeStories, sanitizeBacklogEpics } from '../services/backlogProposals';
+import { syncBacklogChangeToPrototype } from '../services/prototypeBacklogSyncService';
 import { generateProposalsForSessions } from '../services/backlogGeneration';
 import { changeWithSnapshot, lastSnapshot, undoLast } from '../services/backlogHistoryService';
 import { applyEvidence, suggestEvidence } from '../services/evidenceService';
@@ -57,10 +58,11 @@ export function createBacklogActions(deps: BacklogActionsDeps) {
     const at = new Date().toISOString();
     try {
       update(project.id, p =>
-        changeWithSnapshot(p, `Fatiou "${story.title}" em ${parts.length} histórias`, at, q => ({
-          ...q,
-          epics: sliceStory(q.epics, story.id, parts, { at, sessionId: session?.id })
-        }))
+        changeWithSnapshot(p, `Fatiou "${story.title}" em ${parts.length} histórias`, at, q => {
+          const sliced = { ...q, epics: sliceStory(q.epics, story.id, parts, { at, sessionId: session?.id }) };
+          // A história original some (vira as filhas): as telas que a atendiam ficam desatualizadas (Fase 4).
+          return syncBacklogChangeToPrototype(sliced, q.epics);
+        })
       );
       deps.setSlicingStoryId(null);
       showNotice('success', `História fatiada em ${parts.length}. ${UNDO_HINT}`);
@@ -72,7 +74,11 @@ export function createBacklogActions(deps: BacklogActionsDeps) {
   const handleMergeDuplicate = (keepId: string, dropId: string) => {
     const at = new Date().toISOString();
     update(project.id, p =>
-      changeWithSnapshot(p, 'Mesclou histórias duplicadas', at, q => ({ ...q, epics: mergeStories(q.epics, keepId, dropId, { at, sessionId: session?.id }) }))
+      changeWithSnapshot(p, 'Mesclou histórias duplicadas', at, q => {
+        const merged = { ...q, epics: mergeStories(q.epics, keepId, dropId, { at, sessionId: session?.id }) };
+        // A história descartada some: as telas que a atendiam ficam desatualizadas (Fase 4).
+        return syncBacklogChangeToPrototype(merged, q.epics);
+      })
     );
     showNotice('success', `Histórias mescladas. ${UNDO_HINT}`);
   };
@@ -149,7 +155,8 @@ export function createBacklogActions(deps: BacklogActionsDeps) {
           acceptedIds,
           { at, sessionId, author: deps.pendingReview?.source === 'offline' ? 'local' : 'ai' }
         );
-        return { ...q, okrs: next.okrs, epics: next.epics };
+        // Excluir ou renomear história na revisão marca a tela correspondente como desatualizada (Fase 4).
+        return syncBacklogChangeToPrototype({ ...q, okrs: next.okrs, epics: next.epics }, q.epics);
       })
     );
     deps.setPendingReview(null);

@@ -55,6 +55,7 @@ import { LiveTranscriptionView } from './LiveTranscriptionView';
 import { MindMapCanvas } from './MindMapCanvas';
 import { MinutesPanel } from './MinutesPanel';
 import { PrototypeView } from './PrototypeView';
+import type { ChatEditProposal } from '../services/prototypeChatService';
 import { SessionAgendaCard } from './SessionAgendaCard';
 import { SessionClosingPanel } from './SessionClosingPanel';
 import { SessionFocusBar } from './SessionFocusBar';
@@ -127,6 +128,14 @@ export interface LiveRoomViewProps {
   onProposeMindMapNodeToBacklog?: (nodeId: string) => void;
   onGenerateOfflinePrototype: () => void;
   onGenerateAIPrototype: () => void;
+  /** Restaura uma versão antiga do protótipo como nova versão (Fase 1 — protótipo vivo). */
+  onRestorePrototypeVersion?: (versionNumber: number) => void;
+  /** Aplica uma proposta do chat do protótipo como nova versão com origin 'chat' (Fase 3). */
+  onApplyPrototypeChatEdit?: (proposal: ChatEditProposal) => void;
+  /** Envia as mudanças da versão atual do protótipo para a revisão do backlog (Fase 4). */
+  onProposePrototypeToBacklog?: () => void;
+  /** Regenera uma tela do protótipo marcada como desatualizada (Fase 4). */
+  onRegenerateStaleScreen?: (screenId: string) => void;
   onGenerateMinutes: () => void;
   onGenerateMinutesAI?: () => void;
   /** Propostas do pacote de revisão desta reunião (E8.4), para a revisão guiada; vazio sem pacote. */
@@ -189,6 +198,10 @@ export const LiveRoomView: React.FC<LiveRoomViewProps> = ({
   onProposeMindMapNodeToBacklog,
   onGenerateOfflinePrototype,
   onGenerateAIPrototype,
+  onRestorePrototypeVersion,
+  onApplyPrototypeChatEdit,
+  onProposePrototypeToBacklog,
+  onRegenerateStaleScreen,
   onGenerateMinutes,
   onGenerateMinutesAI,
   pendingProposals,
@@ -583,9 +596,14 @@ export const LiveRoomView: React.FC<LiveRoomViewProps> = ({
               <PrototypeView
                 session={currentSession}
                 projectName={project.name}
+                project={project}
                 isGenerating={isGeneratingPrototype}
                 onGenerateOffline={onGenerateOfflinePrototype}
                 onGenerateAI={onGenerateAIPrototype}
+                onRestoreVersion={onRestorePrototypeVersion}
+                onApplyChatEdit={onApplyPrototypeChatEdit}
+                onProposeToBacklog={onProposePrototypeToBacklog}
+                onRegenerateStaleScreen={onRegenerateStaleScreen}
               />
             )}
             {activeRightTab === 'minutes' && (

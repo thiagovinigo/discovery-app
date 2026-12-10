@@ -62,7 +62,7 @@ export function buildGuidedReviewSteps(session: MeetingSession, proposals: Propo
       key: stepKey('proposal', proposal.id),
       kind: 'proposal',
       itemId: proposal.id,
-      title: `${proposal.kind === 'add' ? 'Adicionar' : 'Alterar'} ${LEVEL_NOUN[proposal.level]}: ${proposal.label}`,
+      title: `${proposal.kind === 'add' ? 'Adicionar' : proposal.kind === 'delete' ? 'Excluir' : 'Alterar'} ${LEVEL_NOUN[proposal.level]}: ${proposal.label}`,
       detail: proposal.parentLabel ? `em "${proposal.parentLabel}"` : undefined,
       question: 'Aceitar esta proposta no backlog?'
     });

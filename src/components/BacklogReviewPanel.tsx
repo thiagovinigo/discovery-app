@@ -20,7 +20,20 @@ const LEVEL_NOUN: Record<ProposalLevel, string> = { okr: 'OKR', epic: 'épico', 
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
-const titleOf = (p: Proposal): string => `${p.kind === 'add' ? 'Adicionar' : 'Alterar'} ${LEVEL_NOUN[p.level]}: ${p.label}`;
+const titleOf = (p: Proposal): string =>
+  `${p.kind === 'add' ? 'Adicionar' : p.kind === 'delete' ? 'Excluir' : 'Alterar'} ${LEVEL_NOUN[p.level]}: ${p.label}`;
+
+/** Resumo do pacote: só as contagens que existem ("2 novas e 1 alteração", "1 exclusão"). */
+const summaryOf = (proposals: Proposal[]): string => {
+  const parts: string[] = [];
+  const adds = proposals.filter(p => p.kind === 'add').length;
+  const updates = proposals.filter(p => p.kind === 'update').length;
+  const deletes = proposals.filter(p => p.kind === 'delete').length;
+  if (adds > 0) parts.push(plural(adds, 'nova', 'novas'));
+  if (updates > 0) parts.push(plural(updates, 'alteração', 'alterações'));
+  if (deletes > 0) parts.push(plural(deletes, 'exclusão', 'exclusões'));
+  return `${plural(proposals.length, 'proposta', 'propostas')}: ${parts.join(' e ')} em itens seus`;
+};
 
 const smallButton: React.CSSProperties = { padding: '4px 12px', fontSize: '0.78rem' };
 
@@ -32,8 +45,6 @@ const smallButton: React.CSSProperties = { padding: '4px 12px', fontSize: '0.78r
 export const BacklogReviewPanel: React.FC<BacklogReviewPanelProps> = ({ proposals, onApply, onDiscard, source, hiddenCount = 0, typeLabel, onShowAll }) => {
   const [selected, setSelected] = useState<Set<string>>(() => new Set(proposals.filter(p => p.kind === 'add').map(p => p.id)));
 
-  const adds = proposals.filter(p => p.kind === 'add').length;
-  const updates = proposals.length - adds;
   const chosen = proposals.filter(p => selected.has(p.id)).map(p => p.id);
 
   const toggle = (id: string) =>
@@ -53,7 +64,7 @@ export const BacklogReviewPanel: React.FC<BacklogReviewPanelProps> = ({ proposal
           : 'Revisar o que a IA propõe para o backlog'}
       </h3>
       <p style={{ margin: 0, fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-        {`${plural(proposals.length, 'proposta', 'propostas')}: ${plural(adds, 'nova', 'novas')} e ${plural(updates, 'alteração', 'alterações')} em itens seus`}
+        {summaryOf(proposals)}
       </p>
       <p style={{ margin: 0, fontSize: '0.76rem', color: 'var(--text-dim)' }}>Nada muda no backlog até você aplicar. Marque o que quer aceitar.</p>
       {hiddenCount > 0 && onShowAll && (
@@ -71,6 +82,10 @@ export const BacklogReviewPanel: React.FC<BacklogReviewPanelProps> = ({ proposal
               <input type="checkbox" checked={selected.has(p.id)} onChange={() => toggle(p.id)} aria-label={`Aceitar ${titleOf(p)}`} style={{ marginTop: '3px' }} />
               <div style={{ fontSize: '0.78rem', display: 'flex', flexDirection: 'column', gap: '4px' }}>
                 {p.parentLabel && <span style={{ color: 'var(--text-muted)' }}>{`em "${p.parentLabel}"`}</span>}
+                {p.detail && <span style={{ color: 'var(--text-muted)' }}>{p.detail}</span>}
+                {p.kind === 'delete' && (
+                  <span style={{ color: '#fda4af' }}>Esta história será removida do backlog se você aceitar.</span>
+                )}
                 {p.kind === 'update' &&
                   p.changes.map(change => (
                     <div key={change.field} style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'baseline' }}>

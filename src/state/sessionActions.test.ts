@@ -63,6 +63,28 @@ const seedSegment = (text: string, speaker: 'Entrevistador (PM)' | 'Usuário / S
     isFinal: true
   });
 
+/** Etapas da jornada para o protótipo nascer com telas (sem depender da análise da transcrição). */
+const seedSteps = (titles: string[]) => {
+  storageService.updateProject(loadProject().id, p => ({
+    ...p,
+    sessions: p.sessions.map(s =>
+      s.id === loadSession().id
+        ? {
+            ...s,
+            userFlowSteps: titles.map((title, i) => ({
+              id: `st-${i + 1}`,
+              stepNumber: i + 1,
+              title,
+              actor: 'Analista',
+              systemAction: '',
+              frictionLevel: 'smooth' as const
+            }))
+          }
+        : s
+    )
+  }));
+};
+
 const seedQuestion = (question = 'Quando foi a última vez que isso aconteceu?') => {
   storageService.updateProject(loadProject().id, p => ({
     ...p,
@@ -476,6 +498,239 @@ describe('createSessionActions: mapa, jornada, ata e protótipo (E4.3 parte 3)',
     expect(loadSession().prototype?.source).toBe('ai');
     expect(deps.setGeneratingPrototype).toHaveBeenCalledWith(false);
     expect(deps.showNotice).toHaveBeenCalledWith('success', expect.stringContaining('alta fidelidade'));
+  });
+
+  it('regenerar o wireframe cria uma nova versão sem apagar a anterior', () => {
+    setup();
+    seedSteps(['Abrir a planilha', 'Conferir linha por linha', 'Fechar o lote']);
+    const { handleGenerateOfflinePrototype } = actions();
+
+    handleGenerateOfflinePrototype();
+    const htmlV1 = loadSession().prototype?.html;
+    handleGenerateOfflinePrototype();
+
+    const versions = loadSession().prototypeVersions ?? [];
+    expect(versions.map(v => v.version)).toEqual([1, 2]);
+    expect(versions[0].html).toBe(htmlV1);
+    expect(loadSession().prototype?.html).toBe(versions[1].html);
+  });
+
+  it('restaurar uma versão antiga cria uma nova versão com o conteúdo dela, sem apagar as demais', () => {
+    setup();
+    seedSteps(['Abrir a planilha', 'Conferir linha por linha', 'Fechar o lote']);
+    const first = actions();
+    first.handleGenerateOfflinePrototype();
+    const htmlV1 = loadSession().prototype?.html;
+
+    seedSteps(['Conferir o estoque', 'Aprovar a compra', 'Pagar o fornecedor']);
+    const second = actions();
+    second.handleGenerateOfflinePrototype();
+    const htmlV2 = loadSession().prototype?.html;
+    expect(htmlV2).not.toBe(htmlV1);
+
+    second.handleRestorePrototypeVersion(1);
+
+    const versions = loadSession().prototypeVersions ?? [];
+    expect(versions.map(v => v.version)).toEqual([1, 2, 3]);
+    expect(versions[2].origin).toBe('restauração');
+    expect(versions[2].html).toBe(htmlV1);
+    expect(versions[1].html).toBe(htmlV2);
+    expect(loadSession().prototype?.html).toBe(htmlV1);
+    expect(second.deps.showNotice).toHaveBeenCalledWith('success', expect.stringContaining('restaurada'));
+  });
+
+  it('restaurar versão inexistente não cria versão e avisa', () => {
+    setup();
+    seedSteps(['Abrir a planilha', 'Conferir linha por linha', 'Fechar o lote']);
+    const { handleGenerateOfflinePrototype, handleRestorePrototypeVersion, deps } = actions();
+
+    handleGenerateOfflinePrototype();
+    handleRestorePrototypeVersion(99);
+
+    expect(loadSession().prototypeVersions).toHaveLength(1);
+    expect(deps.showNotice).toHaveBeenCalledWith('info', expect.stringContaining('não encontrada'));
+  });
+
+  it('aplicar uma proposta do chat cria uma nova versão com origin chat, sem apagar as anteriores', () => {
+    setup();
+    seedSteps(['Abrir a planilha', 'Conferir linha por linha', 'Fechar o lote']);
+    const { handleGenerateOfflinePrototype, handleApplyPrototypeChatEdit, deps } = actions();
+
+    handleGenerateOfflinePrototype();
+    const v1 = loadSession().prototypeVersions?.[0];
+    expect(v1).toBeDefined();
+    const renamedScreens = (v1?.screens ?? []).map(s =>
+      s.stepNumber === 1 ? { ...s, title: 'Abrir a planilha de compras' } : s
+    );
+
+    handleApplyPrototypeChatEdit({
+      screens: renamedScreens,
+      html: '<!DOCTYPE html><html><body><h1>Abrir a planilha de compras</h1></body></html>',
+      source: 'offline',
+      diff: { oldVersion: 1, newVersion: 2, changes: [], hasChanges: true },
+      summary: ['Tela 1 alterada: título alterado']
+    });
+
+    const versions = loadSession().prototypeVersions ?? [];
+    expect(versions.map(v => v.version)).toEqual([1, 2]);
+    expect(versions[1].origin).toBe('chat');
+    expect(versions[1].screens[0].title).toBe('Abrir a planilha de compras');
+    expect(versions[0].screens[0].title).toBe('Abrir a planilha');
+    expect(loadSession().prototype?.screens[0].title).toBe('Abrir a planilha de compras');
+    expect(deps.showNotice).toHaveBeenCalledWith('success', expect.stringContaining('versão 2'));
+  });
+
+  it('propor o protótipo ao backlog envia a mudança da tela para revisão, sem aplicar nada', () => {
+    setup();
+    seedSteps(['Abrir a planilha', 'Conferir linha por linha', 'Fechar o lote']);
+    storageService.updateProject(loadProject().id, p => ({
+      ...p,
+      epics: [
+        {
+          id: 'e1', title: 'Operação', objective: '', businessValue: '', status: 'discovery',
+          features: [
+            {
+              id: 'f1', epicId: 'e1', title: 'Planilha', description: '', valueProposition: '', effort: 'M',
+              userStories: [
+                { id: 's1', featureId: 'f1', title: 'Abrir a planilha', asA: 'Analista', iWantTo: 'abrir a planilha', soThat: 'conferir o lote', acceptanceCriteria: [], tasks: [] }
+              ]
+            }
+          ]
+        }
+      ]
+    }));
+    const first = actions();
+    first.handleGenerateOfflinePrototype();
+    const v1 = loadSession().prototypeVersions?.[0];
+    const renamedScreens = (v1?.screens ?? []).map(s =>
+      s.stepNumber === 1 ? { ...s, title: 'Abrir a planilha de compras' } : s
+    );
+    first.handleApplyPrototypeChatEdit({
+      screens: renamedScreens,
+      html: '<!DOCTYPE html><html><body><h1>Abrir a planilha de compras</h1></body></html>',
+      source: 'offline',
+      diff: { oldVersion: 1, newVersion: 2, changes: [], hasChanges: true },
+      summary: ['Tela 1 alterada: título alterado']
+    });
+
+    const second = actions();
+    second.handleProposePrototypeToBacklog();
+
+    expect(second.deps.setPendingReview).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projectId: loadProject().id,
+        sessionId: loadSession().id,
+        source: 'offline',
+        proposals: expect.arrayContaining([expect.objectContaining({ kind: 'update', targetId: 's1' })])
+      })
+    );
+    expect(second.deps.openBacklog).toHaveBeenCalled();
+    expect(loadProject().epics[0].features[0].userStories[0].title).toBe('Abrir a planilha');
+  });
+
+  it('propor de novo não repete o que já está pendente na revisão', () => {
+    setup();
+    seedSteps(['Abrir a planilha', 'Conferir linha por linha', 'Fechar o lote']);
+    const first = actions();
+    first.handleGenerateOfflinePrototype();
+    const v1 = loadSession().prototypeVersions?.[0];
+    const renamedScreens = (v1?.screens ?? []).map(s =>
+      s.stepNumber === 1 ? { ...s, title: 'Abrir a planilha de compras' } : s
+    );
+    first.handleApplyPrototypeChatEdit({
+      screens: renamedScreens,
+      html: '<!DOCTYPE html><html></html>',
+      source: 'offline',
+      diff: { oldVersion: 1, newVersion: 2, changes: [], hasChanges: true },
+      summary: ['Tela 1 alterada: título alterado']
+    });
+    const pending: Proposal[] = [{ id: 'update:story:s1', kind: 'update', level: 'story', label: 'Abrir a planilha', targetId: 's1', changes: [], patch: {} }];
+    // A história com o título antigo existe no backlog: a proposta gerada teria o mesmo id da pendente.
+    storageService.updateProject(loadProject().id, p => ({
+      ...p,
+      epics: [
+        {
+          id: 'e1', title: 'Operação', objective: '', businessValue: '', status: 'discovery',
+          features: [
+            {
+              id: 'f1', epicId: 'e1', title: 'Planilha', description: '', valueProposition: '', effort: 'M',
+              userStories: [
+                { id: 's1', featureId: 'f1', title: 'Abrir a planilha', asA: 'Analista', iWantTo: 'abrir', soThat: 'conferir', acceptanceCriteria: [], tasks: [] }
+              ]
+            }
+          ]
+        }
+      ]
+    }));
+    const second = actions({ pendingReview: { projectId: loadProject().id, sessionId: loadSession().id, proposals: pending } });
+
+    second.handleProposePrototypeToBacklog();
+
+    expect(second.deps.setPendingReview).not.toHaveBeenCalled();
+    expect(second.deps.showNotice).toHaveBeenCalledWith('info', expect.stringContaining('já estão na revisão'));
+  });
+
+  it('propor sem mudança desde a primeira versão só avisa', () => {
+    setup();
+    seedSteps(['Abrir a planilha', 'Conferir linha por linha', 'Fechar o lote']);
+    const { handleGenerateOfflinePrototype, handleProposePrototypeToBacklog, deps } = actions();
+
+    handleGenerateOfflinePrototype();
+    handleProposePrototypeToBacklog();
+
+    expect(deps.setPendingReview).not.toHaveBeenCalled();
+    expect(deps.showNotice).toHaveBeenCalledWith('info', expect.stringContaining('não mudou'));
+  });
+
+  it('regenerar tela desatualizada cria nova versão com origin mudança no backlog e limpa a marcação', () => {
+    setup();
+    seedSteps(['Abrir a planilha', 'Conferir linha por linha']);
+    storageService.updateProject(loadProject().id, p => ({
+      ...p,
+      sessions: p.sessions.map(s =>
+        s.id === loadSession().id
+          ? {
+              ...s,
+              storyMapCards: [
+                { id: 'sm-1', stepId: 'st-1', title: 'Abrir a planilha', asA: 'Analista', iWantTo: 'abrir a planilha', soThat: 'conferir o lote', release: 'mvp' }
+              ]
+            }
+          : s
+      )
+    }));
+    const first = actions();
+    first.handleGenerateOfflinePrototype();
+    expect(loadSession().prototypeVersions?.[0].screens[0].storyTitles).toEqual(['Abrir a planilha']);
+    storageService.updateProject(loadProject().id, p => ({
+      ...p,
+      sessions: p.sessions.map(s =>
+        s.id === loadSession().id
+          ? { ...s, prototypeStaleScreens: [{ screenId: 'proto-screen-st-1', storyTitle: 'Abrir a planilha', reason: 'deleted' }] }
+          : s
+      )
+    }));
+
+    const second = actions();
+    second.handleRegenerateStaleScreen('proto-screen-st-1');
+
+    const versions = loadSession().prototypeVersions ?? [];
+    expect(versions.map(v => v.version)).toEqual([1, 2]);
+    expect(versions[1].origin).toBe('mudança no backlog');
+    expect(versions[1].screens[0].storyTitles).toEqual([]);
+    expect(loadSession().prototypeStaleScreens ?? []).toEqual([]);
+    expect(second.deps.showNotice).toHaveBeenCalledWith('success', expect.stringContaining('regenerada'));
+  });
+
+  it('regenerar tela sem marcação não cria versão e avisa', () => {
+    setup();
+    seedSteps(['Abrir a planilha', 'Conferir linha por linha']);
+    const { handleGenerateOfflinePrototype, handleRegenerateStaleScreen, deps } = actions();
+
+    handleGenerateOfflinePrototype();
+    handleRegenerateStaleScreen('proto-screen-st-1');
+
+    expect(loadSession().prototypeVersions).toHaveLength(1);
+    expect(deps.showNotice).toHaveBeenCalledWith('info', expect.stringContaining('não está marcada'));
   });
 });
 

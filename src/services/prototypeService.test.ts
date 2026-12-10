@@ -1,12 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  appendPrototypeVersion,
   buildOfflinePrototype,
   buildPrototypeScreens,
-  generatePrototypeWithAI
+  ensurePrototypeVersions,
+  generatePrototypeWithAI,
+  getCurrentPrototypeVersion,
+  restorePrototypeVersion
 } from './prototypeService';
 import { storageService } from './storageService';
 import { callAI } from './aiClient';
-import type { DiscoveryProject, MeetingSession } from '../types/discovery';
+import type { DiscoveryProject, MeetingSession, SessionPrototype } from '../types/discovery';
 
 vi.mock('./aiClient', async importOriginal => {
   const actual = await importOriginal<typeof import('./aiClient')>();
@@ -128,5 +132,127 @@ describe('prototypeService (E12.3)', () => {
     const proto = buildOfflinePrototype(empty, 'Portal Compras');
 
     expect(proto.screens).toEqual([]);
+  });
+});
+
+describe('prototypeService: versionamento do protótipo (Fase 1 — protótipo vivo)', () => {
+  const legacyProto = (over: Partial<SessionPrototype> = {}): SessionPrototype => ({
+    generatedAt: '2026-11-04T19:00:00.000Z',
+    source: 'offline',
+    screens: buildPrototypeScreens(makeSession()),
+    html: '<!DOCTYPE html><html><body><h1>Wireframe v1</h1></body></html>',
+    ...over
+  });
+
+  const makeLegacySession = (): MeetingSession => ({ ...makeSession(), prototype: legacyProto() });
+
+  const makeProtoV2 = (): SessionPrototype => ({
+    generatedAt: '2026-11-05T10:00:00.000Z',
+    source: 'ai',
+    screens: buildPrototypeScreens(makeSession()),
+    html: '<!DOCTYPE html><html><body><h1>Protótipo IA v2</h1></body></html>'
+  });
+
+  it('migra o protótipo legado para a v1 sem perder nada (origin "geração inicial")', () => {
+    const migrated = ensurePrototypeVersions(makeLegacySession());
+
+    expect(migrated.prototypeVersions).toHaveLength(1);
+    const v1 = migrated.prototypeVersions![0];
+    expect(v1.version).toBe(1);
+    expect(v1.origin).toBe('geração inicial');
+    expect(v1.generatedAt).toBe('2026-11-04T19:00:00.000Z');
+    expect(v1.source).toBe('offline');
+    expect(v1.screens).toEqual(legacyProto().screens);
+    expect(v1.html).toContain('Wireframe v1');
+    // O protótipo legado continua espelhando a versão atual.
+    expect(migrated.prototype?.html).toContain('Wireframe v1');
+  });
+
+  it('sessão sem protótipo continua sem versões', () => {
+    const session = makeSession();
+    const migrated = ensurePrototypeVersions(session);
+
+    expect(migrated).toBe(session);
+    expect(migrated.prototypeVersions).toBeUndefined();
+  });
+
+  it('a migração é idempotente: chamar duas vezes não cria v2', () => {
+    const once = ensurePrototypeVersions(makeLegacySession());
+    const twice = ensurePrototypeVersions(once);
+
+    expect(twice.prototypeVersions).toHaveLength(1);
+    expect(twice.prototypeVersions![0].version).toBe(1);
+  });
+
+  it('append numa sessão sem nada cria a v1 e o prototype espelha a versão atual', () => {
+    const session = makeSession();
+    const updated = appendPrototypeVersion(session, legacyProto(), 'geração inicial');
+
+    expect(updated.prototypeVersions).toHaveLength(1);
+    expect(updated.prototypeVersions![0].version).toBe(1);
+    expect(updated.prototype).toEqual(legacyProto());
+  });
+
+  it('append cria a v2 mantendo a v1 intacta, e o prototype passa a espelhar a v2', () => {
+    const withV1 = appendPrototypeVersion(makeSession(), legacyProto(), 'geração inicial');
+    const withV2 = appendPrototypeVersion(withV1, makeProtoV2(), 'geração inicial');
+
+    expect(withV2.prototypeVersions).toHaveLength(2);
+    expect(withV2.prototypeVersions![0].html).toContain('Wireframe v1');
+    expect(withV2.prototypeVersions![0].version).toBe(1);
+    expect(withV2.prototypeVersions![1].version).toBe(2);
+    expect(withV2.prototypeVersions![1].source).toBe('ai');
+    expect(withV2.prototype?.html).toContain('Protótipo IA v2');
+  });
+
+  it('append numa sessão legada migra para v1 e cria a v2 (números sequenciais)', () => {
+    const updated = appendPrototypeVersion(makeLegacySession(), makeProtoV2(), 'geração inicial');
+
+    expect(updated.prototypeVersions!.map(v => v.version)).toEqual([1, 2]);
+    expect(updated.prototypeVersions![0].html).toContain('Wireframe v1');
+    expect(updated.prototype?.html).toContain('Protótipo IA v2');
+  });
+
+  it('getCurrentPrototypeVersion devolve a última versão e undefined quando não há protótipo', () => {
+    const withV2 = appendPrototypeVersion(
+      appendPrototypeVersion(makeSession(), legacyProto(), 'geração inicial'),
+      makeProtoV2(),
+      'geração inicial'
+    );
+
+    expect(getCurrentPrototypeVersion(withV2)?.version).toBe(2);
+    expect(getCurrentPrototypeVersion(withV2)?.html).toContain('Protótipo IA v2');
+    expect(getCurrentPrototypeVersion(makeLegacySession())?.version).toBe(1);
+    expect(getCurrentPrototypeVersion(makeSession())).toBeUndefined();
+  });
+
+  it('restore cria uma nova versão com o conteúdo da antiga, sem apagar nenhuma anterior', () => {
+    const withV2 = appendPrototypeVersion(
+      appendPrototypeVersion(makeSession(), legacyProto(), 'geração inicial'),
+      makeProtoV2(),
+      'geração inicial'
+    );
+    const restored = restorePrototypeVersion(withV2, 1);
+
+    expect(restored.prototypeVersions).toHaveLength(3);
+    const v3 = restored.prototypeVersions![2];
+    expect(v3.version).toBe(3);
+    expect(v3.html).toContain('Wireframe v1');
+    expect(v3.screens).toEqual(legacyProto().screens);
+    expect(v3.source).toBe('offline');
+    expect(v3.origin).toBe('restauração');
+    // v1 e v2 continuam intactas.
+    expect(restored.prototypeVersions![0].html).toContain('Wireframe v1');
+    expect(restored.prototypeVersions![1].html).toContain('Protótipo IA v2');
+    // O prototype espelha a nova versão atual.
+    expect(restored.prototype?.html).toContain('Wireframe v1');
+  });
+
+  it('restore de versão inexistente não cria versão nem muda o prototype', () => {
+    const withV1 = appendPrototypeVersion(makeSession(), legacyProto(), 'geração inicial');
+    const restored = restorePrototypeVersion(withV1, 99);
+
+    expect(restored.prototypeVersions).toHaveLength(1);
+    expect(restored.prototype?.html).toContain('Wireframe v1');
   });
 });

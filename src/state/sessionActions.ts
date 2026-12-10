@@ -15,7 +15,9 @@ import { storageService } from '../services/storageService';
 import { generateClosingReview } from '../services/backlogGeneration';
 import { proposeStoryMapToBacklog } from '../services/storyMapService';
 import { proposeMindMapNodeToBacklog } from '../services/mindMapService';
-import { buildOfflinePrototype, generatePrototypeWithAI } from '../services/prototypeService';
+import { buildOfflinePrototype, generatePrototypeWithAI, appendPrototypeVersion, ensurePrototypeVersions, restorePrototypeVersion } from '../services/prototypeService';
+import { dedupeProposalsAgainstPending, proposePrototypeChangesToBacklog, regenerateStaleScreen } from '../services/prototypeBacklogSyncService';
+import type { ChatEditProposal } from '../services/prototypeChatService';
 import { applySuggestions, assignSpeaker, suggestSpeakers } from '../services/speakerService';
 import { generateMinutesWithAI, withMinutes } from '../services/minutesService';
 import { generateJourneyWithAI } from '../services/journeyService';
@@ -28,6 +30,8 @@ export interface SessionActionsDeps {
   project: DiscoveryProject;
   /** Sala ativa, se houver. */
   session?: MeetingSession;
+  /** Pacote de revisão pendente, para não propor ao backlog o que já está lá (Fase 4). */
+  pendingReview?: PendingReview | null;
   /** Relê os projetos do armazenamento depois de uma gravação feita por um serviço. */
   refresh: () => void;
   /** Grava um projeto inteiro já alterado. */
@@ -44,6 +48,15 @@ export interface SessionActionsDeps {
 }
 
 /**
+ * Número da próxima versão do protótipo da sessão (1 se ainda não há nenhuma; migração do
+ * protótipo legado conta como v1, então regenerar depois dela cria a v2).
+ */
+function nextPrototypeVersionNumber(session: MeetingSession): number {
+  const versions = ensurePrototypeVersions(session).prototypeVersions ?? [];
+  return versions.length === 0 ? 1 : Math.max(...versions.map(v => v.version)) + 1;
+}
+
+/**
  * Ações da Sala ao Vivo sobre a sessão ativa (tipo, foco, assistente, ciclo de vida da sala,
  * mapa mental, jornada, story map, ata e protótipo). Cada uma chama o serviço, atualiza a tela
  * e avisa o resultado. Não é um hook: o `App` a chama depois de garantir que existe um projeto,
@@ -52,6 +65,7 @@ export interface SessionActionsDeps {
 export function createSessionActions({
   project,
   session,
+  pendingReview,
   refresh,
   saveProject,
   showNotice,
@@ -279,8 +293,14 @@ export function createSessionActions({
     handleGenerateOfflinePrototype: () => {
       if (!currentSession) return;
       const proto = buildOfflinePrototype(currentSession, project.name);
-      handleEditSession(s => ({ ...s, prototype: proto }));
-      showNotice('success', 'Wireframe navegável (baixa fidelidade, sem IA) atualizado.');
+      // O número é calculado dentro da edição, sobre a sessão fresca do storage (o mesmo padrão do
+      // `handleApplyPrototypeChatEdit`): a sessão capturada na criação das ações pode estar desatualizada.
+      let nextVersion = 1;
+      handleEditSession(s => {
+        nextVersion = nextPrototypeVersionNumber(s);
+        return appendPrototypeVersion(s, proto, 'geração inicial');
+      });
+      showNotice('success', `Wireframe navegável (baixa fidelidade, sem IA) atualizado (versão ${nextVersion}).`);
     },
 
     handleGenerateAIPrototype: async () => {
@@ -288,16 +308,127 @@ export function createSessionActions({
       setGeneratingPrototype(true);
       try {
         const proto = await generatePrototypeWithAI(currentSession, project);
-        handleEditSession(s => ({ ...s, prototype: proto }));
+        let nextVersion = 1;
+        handleEditSession(s => {
+          nextVersion = nextPrototypeVersionNumber(s);
+          return appendPrototypeVersion(s, proto, 'geração inicial');
+        });
         showNotice(
           'success',
           proto.source === 'ai'
-            ? 'Protótipo HTML de alta fidelidade gerado com IA!'
-            : 'Sem chave de IA configurada: wireframe de baixa fidelidade atualizado.'
+            ? `Protótipo HTML de alta fidelidade gerado com IA! (versão ${nextVersion})`
+            : `Sem chave de IA configurada: wireframe de baixa fidelidade atualizado (versão ${nextVersion}).`
         );
       } finally {
         setGeneratingPrototype(false);
       }
+    },
+
+    /**
+     * Restaura uma versão antiga do protótipo criando uma NOVA versão com o conteúdo dela
+     * (nunca apaga nem sobrescreve nenhuma anterior). Versão inexistente só avisa.
+     */
+    handleRestorePrototypeVersion: (versionNumber: number) => {
+      if (!currentSession) return;
+      const versions = ensurePrototypeVersions(currentSession).prototypeVersions ?? [];
+      if (!versions.some(v => v.version === versionNumber)) {
+        showNotice('info', `Versão v${versionNumber} não encontrada.`);
+        return;
+      }
+      let nextVersion = 1;
+      handleEditSession(s => {
+        nextVersion = nextPrototypeVersionNumber(s);
+        return restorePrototypeVersion(s, versionNumber);
+      });
+      showNotice('success', `Versão v${versionNumber} restaurada como nova versão (v${nextVersion}).`);
+    },
+
+    /**
+     * Aplica uma proposta do chat do protótipo (Fase 3 — protótipo vivo): a proposta já foi
+     * conferida pelo PO na tela, então aqui ela só vira uma nova versão com origin 'chat',
+     * sem tocar em nenhuma anterior.
+     */
+    handleApplyPrototypeChatEdit: (proposal: ChatEditProposal) => {
+      if (!currentSession) return;
+      // O número da nova versão é calculado dentro da edição, sobre a sessão fresca do
+      // storage: a sessão capturada na criação das ações pode estar desatualizada (ex.:
+      // o protótipo foi gerado depois dela), e o aviso diria a versão errada.
+      let nextVersion = 1;
+      handleEditSession(s => {
+        nextVersion = nextPrototypeVersionNumber(s);
+        return appendPrototypeVersion(
+          s,
+          {
+            generatedAt: new Date().toISOString(),
+            source: proposal.source,
+            screens: proposal.screens,
+            html: proposal.html
+          },
+          'chat'
+        );
+      });
+      showNotice('success', `Alteração do chat aplicada como versão ${nextVersion}.`);
+    },
+
+    /**
+     * Propõe ao backlog as mudanças do protótipo (Fase 4 — protótipo vivo): compara a versão atual
+     * com a anterior e envia as propostas para a revisão de aceitar/rejeitar do E8.4 — nada é
+     * aplicado aqui. Propostas que já estão pendentes não se repetem. Sem diff, só avisa.
+     */
+    handleProposePrototypeToBacklog: () => {
+      if (!currentSession) return;
+      const versions = ensurePrototypeVersions(currentSession).prototypeVersions ?? [];
+      if (versions.length < 2) {
+        showNotice('info', 'O protótipo ainda não mudou desde a primeira versão: não há o que propor ao backlog.');
+        return;
+      }
+      const oldVersion = versions[versions.length - 2];
+      const newVersion = versions[versions.length - 1];
+      const { proposals, skipped } = proposePrototypeChangesToBacklog(project, currentSession.id, oldVersion, newVersion);
+      const fresh = dedupeProposalsAgainstPending(proposals, pendingReview?.proposals);
+      if (fresh.length === 0) {
+        if (proposals.length > 0) {
+          showNotice('info', 'As mudanças do protótipo já estão na revisão do backlog: nada novo para propor.');
+          return;
+        }
+        showNotice(
+          'info',
+          skipped.length > 0
+            ? `Nenhuma proposta nova do protótipo: ${skipped[0].reason}`
+            : 'Nenhuma mudança do protótipo para propor ao backlog: as histórias já estão lá.'
+        );
+        return;
+      }
+      setPendingReview({
+        projectId,
+        sessionId: currentSession.id,
+        type: currentSession.type,
+        source: 'offline',
+        proposals: fresh
+      });
+      openBacklog();
+      showNotice('success', `${fresh.length} proposta(s) do protótipo enviadas para revisão do backlog!`);
+    },
+
+    /**
+     * Regenera uma tela desatualizada (Fase 4): remonta o wireframe da tela a partir da jornada e
+     * do Story Map atuais, criando uma nova versão com origin 'mudança no backlog', e limpa a
+     * marcação da tela. Nunca apaga telas.
+     */
+    handleRegenerateStaleScreen: (screenId: string) => {
+      if (!currentSession) return;
+      let rebuilt = false;
+      handleEditSession(s => {
+        const result = regenerateStaleScreen(s, project.name, screenId);
+        rebuilt = result.rebuilt;
+        return result.session;
+      });
+      showNotice(
+        rebuilt ? 'success' : 'info',
+        rebuilt
+          ? 'Tela desatualizada regenerada a partir da jornada e do Story Map atuais.'
+          : 'Esta tela não está marcada como desatualizada, ou a etapa dela não existe mais na jornada.'
+      );
     },
 
     /** Relata um bug de produção a partir de uma fala do cliente, com a fala como evidência. */
