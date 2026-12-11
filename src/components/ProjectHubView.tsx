@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { DiscoveryProject } from '../types/discovery';
 import { AttentionPanel } from './AttentionPanel';
 import { NextStepPanel } from './NextStepPanel';
+import { StoragePanel } from './StoragePanel';
 import { stageProgress } from '../services/nextStepService';
 import type { StageProgress, StageStatus } from '../services/nextStepService';
 import type { PendingReview } from '../state/pendingReviewStore';
@@ -460,6 +461,9 @@ export const ProjectHubView: React.FC<ProjectHubViewProps> = ({
             <ArrowRight size={15} color="#a5b4fc" />
           </div>
         </div>
+
+        {/* Armazenamento local: uso, aviso de cota e recuperação de dados corrompidos */}
+        <StoragePanel project={project} />
       </div>
     </div>
   );

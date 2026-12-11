@@ -1,6 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   buildMinutes,
+  exportHtmlToPdf,
   generateMinutesWithAI,
   minutesToMarkdown,
   minutesToObsidianMarkdown,
@@ -259,5 +260,57 @@ describe('E12.6: minutesToObsidianMarkdown e minutesToPrintableHtml', () => {
     expect(html).toContain('Ana Souza');
     expect(html).toContain('Ficou decidido que vamos adotar o novo fluxo');
     expect(html).toContain('Eu vou mandar o extrato até sexta');
+  });
+});
+
+describe('exportHtmlToPdf (correção nº 2 da auditoria)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    document.querySelectorAll('iframe[data-pdf-export]').forEach(el => el.remove());
+    vi.useRealTimers();
+  });
+
+  it('cria iframe com sandbox sem allow-scripts/allow-same-origin e com o HTML saneado', () => {
+    exportHtmlToPdf(
+      '<!DOCTYPE html><html><head><style>h1{color:red}</style></head><body><h1>Ata</h1>' +
+        '<script>alert(document.cookie)</script><iframe src="https://evil.example"></iframe>' +
+        '<a href="javascript:alert(1)">x</a><button onclick="alert(2)">ok</button></body></html>',
+      'ata_teste'
+    );
+
+    const iframe = document.querySelector('iframe[data-pdf-export="ata_teste"]') as HTMLIFrameElement;
+    expect(iframe).toBeTruthy();
+    expect(iframe.getAttribute('sandbox')).toBe('allow-modals');
+    expect(iframe.getAttribute('sandbox')).not.toContain('allow-scripts');
+    expect(iframe.getAttribute('sandbox')).not.toContain('allow-same-origin');
+
+    const srcdoc = iframe.srcdoc;
+    expect(srcdoc).toContain('<h1>Ata</h1>');
+    expect(srcdoc).toContain('<style>h1{color:red}</style>');
+    expect(srcdoc).not.toContain('<script');
+    expect(srcdoc).not.toContain('<iframe');
+    expect(srcdoc).not.toContain('javascript:');
+    expect(srcdoc).not.toContain('onclick');
+    expect(srcdoc).not.toContain('evil.example');
+  });
+
+  it('remove o iframe depois de imprimir', () => {
+    exportHtmlToPdf('<html><body><h1>Ata</h1></body></html>', 'ata_teste');
+
+    expect(document.querySelector('iframe[data-pdf-export="ata_teste"]')).toBeTruthy();
+    vi.advanceTimersByTime(2000);
+    expect(document.querySelector('iframe[data-pdf-export="ata_teste"]')).toBeNull();
+  });
+
+  it('ata em HTML continua exportável com o mesmo conteúdo', () => {
+    const s = session([seg('Ficou decidido que vamos adotar o novo fluxo')]);
+    exportHtmlToPdf(minutesToPrintableHtml(buildMinutes(s, [], NOW), s), 'ata_teste');
+
+    const iframe = document.querySelector('iframe[data-pdf-export="ata_teste"]') as HTMLIFrameElement;
+    expect(iframe.srcdoc).toContain('<!DOCTYPE html>');
+    expect(iframe.srcdoc).toContain('Ficou decidido que vamos adotar o novo fluxo');
   });
 });

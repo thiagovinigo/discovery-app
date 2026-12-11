@@ -1,4 +1,5 @@
 import { callAI, parseJsonLoose } from './aiClient';
+import { sanitizePrototypeHtml } from './htmlSanitizeService';
 import { plain } from './knowledgeService';
 import { storageService } from './storageService';
 import { extractTopics } from './topicService';
@@ -394,6 +395,14 @@ export function minutesToPrintableHtml(
 /**
  * Exporta um documento HTML (ata ou protótipo) em PDF direto no navegador (E12.6, sem servidor):
  * cria um iframe oculto isolado e aciona a impressão em PDF do navegador (`contentWindow.print()`).
+ *
+ * Segurança (correção nº 2 do Top 5 da auditoria): o HTML é saneado antes de entrar no iframe
+ * e o iframe carrega com `sandbox="allow-modals"` — SEM `allow-scripts` (nenhum script roda,
+ * mesmo que a sanitização deixe algo passar) e SEM `allow-same-origin` (o documento fica numa
+ * origem opaca, sem acesso ao `localStorage` do app — onde vive a chave de IA e os projetos).
+ * `allow-modals` existe só para o diálogo de impressão poder abrir. Como o iframe sandboxed
+ * não permite `doc.write` a partir do app (origem opaca), o HTML vai por `srcdoc` e a impressão
+ * acontece no `load` (com fallback por tempo, caso o evento não dispare, ex.: jsdom).
  */
 export function exportHtmlToPdf(html: string, filenameBase: string): void {
   const iframe = document.createElement('iframe');
@@ -403,25 +412,29 @@ export function exportHtmlToPdf(html: string, filenameBase: string): void {
   iframe.style.width = '0';
   iframe.style.height = '0';
   iframe.style.border = '0';
+  iframe.setAttribute('sandbox', 'allow-modals');
   iframe.setAttribute('aria-hidden', 'true');
   iframe.setAttribute('data-pdf-export', filenameBase);
+
+  let printed = false;
+  const printAndCleanup = () => {
+    if (printed) return;
+    printed = true;
+    try {
+      iframe.contentWindow?.focus();
+      iframe.contentWindow?.print?.();
+    } catch {
+      // Em ambientes de teste (jsdom) onde print não existe, apenas limpa o iframe
+    } finally {
+      setTimeout(() => {
+        iframe.remove();
+      }, 300);
+    }
+  };
+
+  iframe.addEventListener('load', printAndCleanup);
+  iframe.srcdoc = sanitizePrototypeHtml(html);
   document.body.appendChild(iframe);
-
-  const doc = iframe.contentDocument;
-  if (doc) {
-    doc.open();
-    doc.write(html);
-    doc.close();
-  }
-
-  try {
-    iframe.contentWindow?.focus();
-    iframe.contentWindow?.print?.();
-  } catch {
-    // Em ambientes de teste (jsdom) onde print não existe, apenas limpa o iframe
-  } finally {
-    setTimeout(() => {
-      iframe.remove();
-    }, 300);
-  }
+  // Se o load não disparar (ex.: jsdom), tenta imprimir mesmo assim.
+  setTimeout(printAndCleanup, 1000);
 }

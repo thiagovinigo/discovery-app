@@ -1,4 +1,5 @@
 import { callAI } from './aiClient';
+import { sanitizePrototypeHtml } from './htmlSanitizeService';
 import { tokens } from './knowledgeService';
 import { storageService } from './storageService';
 import { extractStoryMap } from './storyMapService';
@@ -239,11 +240,14 @@ ${JSON.stringify(offline.screens, null, 2)}`;
     if (!cleaned || !cleaned.toLowerCase().includes('<html')) {
       return offline;
     }
+    // O HTML da IA é não confiável: saneia antes de persistir (sem script/iframe/on*).
+    // O wireframe offline não passa por aqui — ele é gerado localmente a partir de dados
+    // escapados e a navegação dele depende de script dentro do iframe sandboxed.
     return {
       generatedAt: new Date().toISOString(),
       source: 'ai',
       screens: offline.screens,
-      html: cleaned
+      html: sanitizePrototypeHtml(cleaned)
     };
   } catch {
     return offline;

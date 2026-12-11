@@ -555,6 +555,23 @@ describe('applyChatEditWithAI (orquestração com fallback offline)', () => {
     ]);
   });
 
+  it('com chave, o HTML da IA no chat é saneado antes de virar proposta', async () => {
+    storageService.setApiKey('sk-test');
+    callAIMock.mockResolvedValue(
+      '<!DOCTYPE html><html><body><button style="background:green">Finalizar</button>' +
+        '<script>alert(document.cookie)</script><a href="javascript:alert(2)">x</a></body></html>'
+    );
+    const screens = makeScreens();
+    const outcome = await applyChatEditWithAI(makeVersion(screens), 'deixa o botão principal verde', project, session);
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    expect(outcome.proposal.source).toBe('ai');
+    expect(outcome.proposal.html).toContain('green');
+    expect(outcome.proposal.html).not.toContain('<script');
+    expect(outcome.proposal.html).not.toContain('javascript:');
+    expect(outcome.proposal.html).not.toContain('document.cookie');
+  });
+
   it('com chave, comando fora do alcance offline e IA falhando devolve a ajuda, sem sucesso falso', async () => {
     storageService.setApiKey('sk-test');
     callAIMock.mockRejectedValue(new Error('falha de rede'));

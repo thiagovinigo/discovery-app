@@ -93,6 +93,133 @@ describe('storageService: restauração a partir do IndexedDB (E3.3)', () => {
   });
 });
 
+describe('storageService: leitura do IndexedDB distingue ausência de erro (P0)', () => {
+  it('devolve ok com lista vazia quando o espelho está vazio', async () => {
+    await expect(storageService.getProjectsFromIndexedDb()).resolves.toEqual({ status: 'ok', projects: [] });
+  });
+
+  it('devolve error quando a leitura do espelho falha, sem virar [] silencioso', async () => {
+    // getAll que lança: a factory do fake-indexeddb não usa getAll, então o mock é seguro.
+    vi.spyOn(IDBObjectStore.prototype, 'getAll').mockImplementation(() => {
+      throw new Error('getAll falhou');
+    });
+
+    await expect(storageService.getProjectsFromIndexedDb()).resolves.toEqual({ status: 'error', projects: [] });
+  });
+
+  it('restaurar com o espelho quebrado devolve false e marca mirrorFailed', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(IDBObjectStore.prototype, 'getAll').mockImplementation(() => {
+      throw new Error('getAll falhou');
+    });
+
+    expect(await storageService.restoreFromIndexedDb()).toBe(false);
+    expect(storageService.getStorageHealth().mirrorFailed).toBe(true);
+
+    warn.mockRestore();
+  });
+});
+
+describe('storageService: espelho falha de verdade e tenta de novo (P0)', () => {
+  // Projeto sem id: o store tem keyPath 'id', então put lança DataError de verdade.
+  const projectSemId = (): DiscoveryProject =>
+    ({ ...project('sem-id'), id: undefined }) as unknown as DiscoveryProject;
+
+  it('mirrorToIndexedDb rejeita em erro de transação após 1 retry', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const realPut = IDBObjectStore.prototype.put;
+    const put = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (
+      this: IDBObjectStore,
+      ...args: Parameters<IDBObjectStore['put']>
+    ) {
+      return realPut.apply(this, args);
+    });
+
+    await expect(storageService.mirrorToIndexedDb([projectSemId()])).rejects.toThrow();
+    expect(put).toHaveBeenCalledTimes(2); // tentativa + 1 retry
+
+    await storageService.flushMirror();
+    expect(storageService.getStorageHealth().mirrorFailed).toBe(true);
+    warn.mockRestore();
+  });
+
+  it('o retry recupera quando a falha é transitória', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const realPut = IDBObjectStore.prototype.put;
+    const put = vi.spyOn(IDBObjectStore.prototype, 'put')
+      .mockImplementationOnce(() => {
+        throw new Error('put falhou uma vez');
+      })
+      .mockImplementation(function (this: IDBObjectStore, ...args: Parameters<IDBObjectStore['put']>) {
+        return realPut.apply(this, args);
+      });
+
+    await expect(storageService.mirrorToIndexedDb([project('x')])).resolves.toBeUndefined();
+    expect(put).toHaveBeenCalledTimes(2);
+    await expect(storageService.getProjectsFromIndexedDb()).resolves.toEqual({
+      status: 'ok',
+      projects: [expect.objectContaining({ id: 'x' })],
+    });
+
+    warn.mockRestore();
+  });
+
+  it('a fila do espelho continua funcionando depois de uma falha', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    await expect(storageService.mirrorToIndexedDb([projectSemId()])).rejects.toThrow();
+
+    await expect(storageService.mirrorToIndexedDb([project('ok')])).resolves.toBeUndefined();
+    await expect(storageService.getProjectsFromIndexedDb()).resolves.toEqual({
+      status: 'ok',
+      projects: [expect.objectContaining({ id: 'ok' })],
+    });
+
+    warn.mockRestore();
+  });
+});
+
+describe('storageService: restauração com localStorage corrompido (P0)', () => {
+  const backupKeys = (): string[] => {
+    const keys: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key?.startsWith(`${PROJECTS_KEY}_corrupted_`)) keys.push(key);
+    }
+    return keys;
+  };
+
+  it('recupera do IndexedDB quando o localStorage está corrompido e preserva o payload', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    storageService.saveAllProjects([project('a')]);
+    await storageService.flushMirror();
+    localStorage.setItem(PROJECTS_KEY, '{corrompido');
+
+    const restored = await storageService.restoreFromIndexedDb();
+
+    expect(restored).toBe(true);
+    expect(storageService.getAllProjects().map(p => p.id)).toEqual(['a']);
+    // Recuperado: a chave foi reescrita com dados válidos e o flag limpou...
+    expect(storageService.getStorageHealth().corrupted).toBe(false);
+    // ...mas o payload cru continua preservado para recuperação manual.
+    expect(backupKeys()).toHaveLength(1);
+    expect(localStorage.getItem(backupKeys()[0])).toBe('{corrompido');
+    error.mockRestore();
+  });
+
+  it('sem espelho, a corrupção continua exposta e a chave intacta', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    localStorage.setItem(PROJECTS_KEY, '{corrompido');
+
+    expect(await storageService.restoreFromIndexedDb()).toBe(false);
+    expect(storageService.getAllProjects()).toEqual([]);
+    expect(storageService.getStorageHealth().corrupted).toBe(true);
+    expect(localStorage.getItem(PROJECTS_KEY)).toBe('{corrompido');
+    expect(backupKeys()).toHaveLength(1);
+    error.mockRestore();
+  });
+});
+
 describe('storageService: estouro de cota do localStorage (E3.3)', () => {
   const failSetItem = () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});

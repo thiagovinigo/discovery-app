@@ -72,5 +72,7 @@ describe('AutomationDiscoveryView (Épico E13)', () => {
     expect(
       screen.getByText(/Checklist de Qualidade Antes do Readout Executivo/i)
     ).toBeTruthy();
-  });
+    // A view monta 9 abas com cálculos e listas: sob carga de suíte completa o
+    // render pode passar dos 5s padrão sem que nada esteja errado.
+  }, 15000);
 });

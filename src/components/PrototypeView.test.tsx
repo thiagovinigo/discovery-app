@@ -92,6 +92,68 @@ describe('PrototypeView (E12.3 & E12.6)', () => {
   });
 });
 
+describe('PrototypeView: download do HTML (correção nº 2 da auditoria)', () => {
+  it('baixa a versão saneada do protótipo (sem script/on*)', async () => {
+    const session = makeSession({
+      userFlowSteps: [
+        { id: 'st-1', stepNumber: 1, title: 'Consultar fornecedor', actor: 'Comprador', systemAction: '', frictionLevel: 'smooth' }
+      ],
+      prototype: {
+        generatedAt: '2026-11-04T19:00:00Z',
+        source: 'ai',
+        screens: [
+          {
+            id: 'sc-1',
+            stepNumber: 1,
+            title: 'Consultar fornecedor',
+            actor: 'Comprador',
+            goal: 'Validar fornecedor',
+            fields: [],
+            primaryAction: 'Finalizar',
+            secondaryActions: ['Salvar rascunho'],
+            storyTitles: []
+          }
+        ],
+        html: '<!DOCTYPE html><html><body><h1>Wireframe</h1><script>alert(1)</script><button onclick="alert(2)">ok</button></body></html>'
+      }
+    });
+
+    let captured: Blob | null = null;
+    const createSpy = vi.spyOn(URL, 'createObjectURL').mockImplementation((blob: Blob | MediaSource) => {
+      captured = blob as Blob;
+      return 'blob:fake';
+    });
+    const revokeSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    try {
+      render(
+        <PrototypeView
+          session={session}
+          projectName="Portal Compras"
+          isGenerating={false}
+          onGenerateOffline={vi.fn()}
+          onGenerateAI={vi.fn()}
+        />
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: /Baixar HTML/i }));
+
+      expect(createSpy).toHaveBeenCalledTimes(1);
+      expect(captured).not.toBeNull();
+      const text = await captured!.text();
+      expect(text).toContain('<h1>Wireframe</h1>');
+      expect(text).not.toContain('<script');
+      expect(text).not.toContain('onclick');
+      expect(text).not.toContain('alert(1)');
+    } finally {
+      createSpy.mockRestore();
+      revokeSpy.mockRestore();
+      clickSpy.mockRestore();
+    }
+  });
+});
+
 describe('PrototypeView: versões do protótipo (Fase 1 — protótipo vivo)', () => {
   const screenV1 = {
     id: 'sc-1',

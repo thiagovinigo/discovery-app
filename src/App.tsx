@@ -1,6 +1,8 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import type { MeetingSession } from './types/discovery';
 import { getActiveSessionContext, markQuestionAsked } from './services/sessionService';
+import { storageService } from './services/storageService';
+import type { StorageHealthState } from './services/storageService';
 import { useLegacyMapMigration } from './state/useLegacyMapMigration';
 import { useProjects } from './state/useProjects';
 import { useNotices } from './state/useNotices';
@@ -52,6 +54,25 @@ export const App: React.FC = () => {
   const { projects, activeProject, ready, refresh, select, create, importFromJson, remove, clearAll, saveProject, update } = useProjects({
     onRestored: () => showNotice('info', 'Seus projetos foram recuperados da cópia de segurança do navegador.')
   });
+
+  // Espelho do IndexedDB: descarrega o que estiver pendente ao sair da página ou escondê-la
+  useEffect(() => storageService.registerMirrorFlush(), []);
+
+  // Saúde do armazenamento (cota, corrupção, espelho): um aviso por transição, não a cada render
+  const storageHealthSeenRef = useRef<StorageHealthState | null>(null);
+  useEffect(() => storageService.subscribeStorageHealth((health) => {
+    const prev = storageHealthSeenRef.current;
+    storageHealthSeenRef.current = health;
+    if (health.corrupted && !prev?.corrupted) {
+      showNotice('error', 'Os dados salvos neste navegador estão corrompidos e foram preservados para recuperação. Veja o alerta no Hub do projeto.');
+    }
+    if (health.quotaExceeded && !prev?.quotaExceeded) {
+      showNotice('error', 'Armazenamento local cheio: as alterações ficam só nesta sessão. Exporte um backup JSON no Hub do projeto.');
+    }
+    if (health.mirrorFailed && !prev?.mirrorFailed) {
+      showNotice('error', 'Não foi possível atualizar a cópia de segurança do navegador (IndexedDB).');
+    }
+  }), [showNotice]);
 
   // Scroll to top automatically whenever activeView changes
   useEffect(() => {

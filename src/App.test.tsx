@@ -1,7 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { App } from './App';
 import { storageService } from './services/storageService';
+
+// As telas são carregadas sob demanda (React.lazy, code-splitting do E13): a
+// primeira abertura de cada tela aguarda a transformação do chunk, então os
+// findBy/waitFor deste arquivo toleram até 5s e cada teste até 20s, sem
+// afrouxar nenhuma asserção.
+configure({ asyncUtilTimeout: 5000 });
+vi.setConfig({ testTimeout: 20000 });
 
 beforeEach(() => {
   localStorage.clear();
@@ -111,7 +118,7 @@ describe('App: agenda de reuniões', () => {
       expect(project.sessions[0]).toMatchObject({ title: 'Kickoff', type: 'alignment', agenda: ['Prazo', 'Orçamento'] });
       expect(project.scheduledMeetings![0].status).toBe('started');
     });
-  });
+  }, 20000);
 });
 
 describe('App: fechamento da reunião', () => {
@@ -224,7 +231,7 @@ describe('App: roteamento por hash cobre todas as telas', () => {
 
     window.location.hash = '#/tela_que_nao_existe';
     expect(await screen.findByText('Seus Projetos de Discovery & Delivery')).toBeTruthy();
-  });
+  }, 20000);
 });
 
 describe('App: handlers de projeto na tela inicial', () => {

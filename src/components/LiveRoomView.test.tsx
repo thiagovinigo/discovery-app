@@ -202,7 +202,9 @@ describe('LiveRoomView (E11.9)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Encerrar reunião/i }));
     expect(onEndMeeting).toHaveBeenCalledTimes(1);
-  });
+    // A sala renderiza 6 abas pesadas (mapa, protótipo em iframe, ata): sob carga
+    // de suíte completa o render pode passar dos 5s padrão sem que nada esteja errado.
+  }, 15000);
 
   it('mostra o selo "Transcrição em tempo real" só gravando no modo Realtime (E12.5)', () => {
     const { rerender } = render(

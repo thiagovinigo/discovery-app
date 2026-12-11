@@ -183,6 +183,74 @@ describe('storageService: backup JSON (exportar e reimportar)', () => {
     expect(imported.epics).toEqual([]);
     expect(imported.decisionLog).toEqual([]);
   });
+
+  it('saneia o HTML de protótipo importado (prototype e prototypeVersions)', () => {
+    const malicious =
+      '<!DOCTYPE html><html><body><h1>Importado</h1><script>alert(1)</script>' +
+      '<button onclick="alert(2)">ok</button><iframe src="https://evil.example"></iframe></body></html>';
+    const payload = JSON.stringify({
+      ...INITIAL_MOCK_PROJECT,
+      sessions: [
+        {
+          id: 'sess-imp',
+          title: 'Sessão importada',
+          date: '01/01/2026',
+          durationSeconds: 0,
+          participants: [],
+          rawTranscript: [],
+          summary: { tldr: '', mainTakeaways: [], actionItems: [], goldenQuotes: [] },
+          liveQuestions: [],
+          painPoints: [],
+          jtbds: [],
+          mindMapNodes: [],
+          mindMapEdges: [],
+          userFlowSteps: [],
+          prototype: { generatedAt: '2026-01-01T00:00:00.000Z', source: 'ai', screens: [], html: malicious },
+          prototypeVersions: [
+            { version: 1, generatedAt: '2026-01-01T00:00:00.000Z', source: 'ai', origin: 'geração inicial', screens: [], html: malicious }
+          ]
+        }
+      ]
+    });
+
+    const imported = storageService.importProject(payload);
+    const sess = imported.sessions[0];
+
+    expect(sess.prototype?.html).toContain('<h1>Importado</h1>');
+    expect(sess.prototype?.html).not.toContain('<script');
+    expect(sess.prototype?.html).not.toContain('onclick');
+    expect(sess.prototype?.html).not.toContain('<iframe');
+    expect(sess.prototypeVersions?.[0].html).toContain('<h1>Importado</h1>');
+    expect(sess.prototypeVersions?.[0].html).not.toContain('<script');
+    expect(sess.prototypeVersions?.[0].html).not.toContain('onclick');
+    // O resto da sessão importada chega intacto.
+    expect(sess.title).toBe('Sessão importada');
+  });
+
+  it('rejeita payload maior que 20 MB sem tocar nos projetos existentes', () => {
+    storageService.saveAllProjects([INITIAL_MOCK_PROJECT]);
+    const big =
+      `{"name":"Grande","sessions":[],"prd":${JSON.stringify(INITIAL_MOCK_PROJECT.prd)},"pad":"${'x'.repeat(21 * 1024 * 1024)}"}`;
+
+    expect(big.length).toBeGreaterThan(20 * 1024 * 1024);
+    expect(() => storageService.importProject(big)).toThrow(/muito grande/i);
+    expect(storageService.getAllProjects()).toHaveLength(1);
+    expect(storageService.getAllProjects()[0].id).toBe(INITIAL_MOCK_PROJECT.id);
+  });
+
+  it('JSON inválido é rejeitado sem apagar os dados existentes', () => {
+    storageService.saveAllProjects([INITIAL_MOCK_PROJECT]);
+
+    expect(() => storageService.importProject('isto não é json')).toThrow('não é um JSON');
+    expect(storageService.getAllProjects()).toHaveLength(1);
+    expect(storageService.getAllProjects()[0].id).toBe(INITIAL_MOCK_PROJECT.id);
+  });
+
+  it('rejeita projeto com sessão em formato inesperado', () => {
+    expect(() =>
+      storageService.importProject(JSON.stringify({ name: 'X', sessions: ['não-objeto'], prd: {} }))
+    ).toThrow(/sessões do projeto estão em formato inesperado/i);
+  });
 });
 
 describe('storageService: operações sobre o projeto ativo', () => {
@@ -318,7 +386,298 @@ describe('storageService: modelos e persistência', () => {
     warn.mockRestore();
   });
 
-  it('devolve lista vazia do IndexedDB quando o navegador não o oferece', async () => {
-    await expect(storageService.getProjectsFromIndexedDb()).resolves.toEqual([]);
+  it('devolve indisponível do IndexedDB quando o navegador não o oferece', async () => {
+    await expect(storageService.getProjectsFromIndexedDb()).resolves.toEqual({ status: 'unavailable', projects: [] });
+  });
+});
+
+describe('storageService: JSON corrompido é preservado, não apagado', () => {
+  beforeEach(() => {
+    // Um teste anterior pode ter deixado a cópia em memória do estouro de cota;
+    // uma gravação válida a limpa para a leitura voltar a vir do localStorage.
+    storageService.saveAllProjects([INITIAL_MOCK_PROJECT]);
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    // Limpa o flag de corrupção para não vazar para os outros testes do arquivo.
+    storageService.discardCorruptedProjects();
+    vi.restoreAllMocks();
+  });
+
+  it('preserva o payload cru numa chave separada e expõe a corrupção', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    localStorage.setItem('discovery_done_projects_v1', '{corrompido');
+
+    expect(storageService.getAllProjects()).toEqual([]);
+
+    const health = storageService.getStorageHealth();
+    expect(health.corrupted).toBe(true);
+    expect(health.corruptedBackupKey).toMatch(/^discovery_done_projects_v1_corrupted_/);
+    // A chave original continua intacta (nada foi sobrescrito) e a cópia é idêntica.
+    expect(localStorage.getItem('discovery_done_projects_v1')).toBe('{corrompido');
+    expect(localStorage.getItem(health.corruptedBackupKey!)).toBe('{corrompido');
+  });
+
+  it('não cria uma chave de backup nova a cada leitura do blob corrompido', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    localStorage.setItem('discovery_done_projects_v1', '{corrompido');
+
+    storageService.getAllProjects();
+    const firstKey = storageService.getStorageHealth().corruptedBackupKey;
+    storageService.getAllProjects();
+    storageService.getAllProjects();
+
+    expect(storageService.getStorageHealth().corruptedBackupKey).toBe(firstKey);
+    const backupKeys: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key?.startsWith('discovery_done_projects_v1_corrupted_')) backupKeys.push(key);
+    }
+    expect(backupKeys).toHaveLength(1);
+  });
+
+  it('JSON válido que não é uma lista também é tratado como corrupção', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    localStorage.setItem('discovery_done_projects_v1', '{"nao": "e uma lista"}');
+
+    expect(storageService.getAllProjects()).toEqual([]);
+    expect(storageService.getStorageHealth().corrupted).toBe(true);
+  });
+
+  it('salvar lista vazia não sobrescreve a chave corrompida', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    localStorage.setItem('discovery_done_projects_v1', '{corrompido');
+    storageService.getAllProjects();
+
+    storageService.saveAllProjects([]);
+
+    expect(localStorage.getItem('discovery_done_projects_v1')).toBe('{corrompido');
+    expect(storageService.getStorageHealth().corrupted).toBe(true);
+    expect(warn).toHaveBeenCalled();
+  });
+
+  it('salvar projetos válidos depois da corrupção reescreve a chave e limpa o flag', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    localStorage.setItem('discovery_done_projects_v1', '{corrompido');
+    storageService.getAllProjects();
+    const backupKey = storageService.getStorageHealth().corruptedBackupKey!;
+
+    storageService.saveAllProjects([INITIAL_MOCK_PROJECT]);
+
+    expect(storageService.getAllProjects()).toHaveLength(1);
+    expect(storageService.getStorageHealth().corrupted).toBe(false);
+    // A cópia preservada continua disponível para recuperação manual.
+    expect(localStorage.getItem(backupKey)).toBe('{corrompido');
+  });
+
+  it('descartar remove a chave corrompida, mantém a cópia e limpa o flag', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    localStorage.setItem('discovery_done_projects_v1', '{corrompido');
+    storageService.getAllProjects();
+    const backupKey = storageService.getStorageHealth().corruptedBackupKey!;
+
+    storageService.discardCorruptedProjects();
+
+    expect(localStorage.getItem('discovery_done_projects_v1')).toBeNull();
+    expect(localStorage.getItem(backupKey)).toBe('{corrompido');
+    expect(storageService.getStorageHealth().corrupted).toBe(false);
+    expect(storageService.getAllProjects()).toEqual([]);
+  });
+});
+
+describe('storageService: saúde do storage e estouro de cota', () => {
+  afterEach(() => {
+    storageService.discardCorruptedProjects();
+    vi.restoreAllMocks();
+  });
+
+  it('estouro de cota marca quotaExceeded e avisa os assinantes', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const listener = vi.fn();
+    const unsubscribe = storageService.subscribeStorageHealth(listener);
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError');
+    });
+
+    storageService.saveAllProjects([INITIAL_MOCK_PROJECT]);
+
+    expect(storageService.getStorageHealth().quotaExceeded).toBe(true);
+    expect(listener).toHaveBeenCalledWith(expect.objectContaining({ quotaExceeded: true }));
+    setItem.mockRestore();
+    unsubscribe();
+    warn.mockRestore();
+  });
+
+  it('quando volta a caber, o flag de cota é limpo', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError');
+    });
+    storageService.saveAllProjects([INITIAL_MOCK_PROJECT]);
+    expect(storageService.getStorageHealth().quotaExceeded).toBe(true);
+    setItem.mockRestore();
+
+    storageService.saveAllProjects([INITIAL_MOCK_PROJECT]);
+
+    expect(storageService.getStorageHealth().quotaExceeded).toBe(false);
+    warn.mockRestore();
+  });
+
+  it('erro que não é de cota não marca quotaExceeded', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('SecurityError: acesso negado');
+    });
+
+    storageService.saveAllProjects([INITIAL_MOCK_PROJECT]);
+
+    expect(storageService.getStorageHealth().quotaExceeded).toBe(false);
+    setItem.mockRestore();
+    warn.mockRestore();
+  });
+
+  it('a cópia em memória não lança fora do try quando o projeto não serializa', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError');
+    });
+    const circular: Record<string, unknown> = { ...INITIAL_MOCK_PROJECT };
+    circular.self = circular;
+
+    expect(() => storageService.saveAllProjects([circular as never])).not.toThrow();
+
+    setItem.mockRestore();
+    warn.mockRestore();
+  });
+
+  it('o assinante recebe o estado atual na hora da assinatura', () => {
+    const listener = vi.fn();
+    const unsubscribe = storageService.subscribeStorageHealth(listener);
+
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(listener).toHaveBeenCalledWith(expect.objectContaining({
+      quotaExceeded: false,
+      mirrorFailed: false,
+      corrupted: false,
+    }));
+    unsubscribe();
+  });
+
+  it('cancelar a assinatura para de avisar', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const listener = vi.fn();
+    const unsubscribe = storageService.subscribeStorageHealth(listener);
+    unsubscribe();
+    listener.mockClear();
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError');
+    });
+
+    storageService.saveAllProjects([INITIAL_MOCK_PROJECT]);
+
+    expect(listener).not.toHaveBeenCalled();
+    setItem.mockRestore();
+    warn.mockRestore();
+  });
+});
+
+describe('storageService: setters não lançam com localStorage indisponível', () => {
+  it('setters de chave/modelo/provedor devolvem false e não lançam', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError');
+    });
+
+    expect(() => {
+      expect(storageService.setAiProvider('gemini')).toBe(false);
+      expect(storageService.setOpenAiApiKey('sk-teste')).toBe(false);
+      expect(storageService.setOpenAiModel('gpt-4o')).toBe(false);
+      expect(storageService.setGeminiApiKey('AIza-teste')).toBe(false);
+      expect(storageService.setGeminiModel('gemini-2.5-pro')).toBe(false);
+      expect(storageService.setActiveProjectId('proj-x')).toBe(false);
+      expect(storageService.setApiKey('sk-teste')).toBe(false);
+      expect(storageService.setModel('gpt-4o')).toBe(false);
+    }).not.toThrow();
+
+    setItem.mockRestore();
+    warn.mockRestore();
+  });
+
+  it('setters devolvem true quando o localStorage funciona', () => {
+    expect(storageService.setAiProvider('gemini')).toBe(true);
+    expect(storageService.setOpenAiApiKey('sk-teste')).toBe(true);
+    expect(storageService.setOpenAiModel('gpt-4o')).toBe(true);
+    expect(storageService.setGeminiApiKey('AIza-teste')).toBe(true);
+    expect(storageService.setGeminiModel('gemini-2.5-pro')).toBe(true);
+    expect(storageService.setActiveProjectId('proj-x')).toBe(true);
+  });
+
+  it('getters devolvem o padrão quando a leitura do localStorage lança', () => {
+    const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('SecurityError: acesso negado');
+    });
+
+    expect(() => {
+      expect(storageService.getAiProvider()).toBe('openai');
+      expect(storageService.getOpenAiApiKey()).toBe('');
+      expect(storageService.getOpenAiModel()).toBe('gpt-4o-mini');
+      expect(storageService.getGeminiApiKey()).toBe('');
+      expect(storageService.getGeminiModel()).toBe('gemini-2.5-flash');
+      expect(storageService.getActiveProjectId()).toBeNull();
+    }).not.toThrow();
+
+    getItem.mockRestore();
+  });
+});
+
+describe('storageService: flush do espelho ao sair da página', () => {
+  it('beforeunload descarrega o espelho pendente', () => {
+    const flush = vi.spyOn(storageService, 'flushMirror');
+    const unsubscribe = storageService.registerMirrorFlush();
+
+    window.dispatchEvent(new Event('beforeunload'));
+
+    expect(flush).toHaveBeenCalled();
+    unsubscribe();
+    flush.mockRestore();
+  });
+
+  it('esconder a aba (visibilitychange para hidden) também descarrega o espelho', () => {
+    const flush = vi.spyOn(storageService, 'flushMirror');
+    const unsubscribe = storageService.registerMirrorFlush();
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+
+    document.dispatchEvent(new Event('visibilitychange'));
+
+    expect(flush).toHaveBeenCalled();
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    unsubscribe();
+    flush.mockRestore();
+  });
+
+  it('voltar a mostrar a aba não descarrega o espelho', () => {
+    const flush = vi.spyOn(storageService, 'flushMirror');
+    const unsubscribe = storageService.registerMirrorFlush();
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+
+    document.dispatchEvent(new Event('visibilitychange'));
+
+    expect(flush).not.toHaveBeenCalled();
+    unsubscribe();
+    flush.mockRestore();
+  });
+
+  it('cancelar o registro para de descarregar ao sair', () => {
+    const flush = vi.spyOn(storageService, 'flushMirror');
+    const unsubscribe = storageService.registerMirrorFlush();
+    unsubscribe();
+    flush.mockClear();
+
+    window.dispatchEvent(new Event('beforeunload'));
+
+    expect(flush).not.toHaveBeenCalled();
+    flush.mockRestore();
   });
 });

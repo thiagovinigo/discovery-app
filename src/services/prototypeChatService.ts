@@ -1,4 +1,5 @@
 import { callAI } from './aiClient';
+import { sanitizePrototypeHtml } from './htmlSanitizeService';
 import { newId } from './ids';
 import { diffPrototypeVersions, summarizeScreenDiff, type PrototypeDiff } from './prototypeDiffService';
 import { renderWireframeHtml, stripCodeFences } from './prototypeService';
@@ -486,7 +487,8 @@ ${currentHtml}`;
     });
     const cleaned = stripCodeFences(raw);
     if (!cleaned || !cleaned.toLowerCase().includes('<html')) return null;
-    return cleaned;
+    // O HTML da IA é não confiável: saneia antes de virar proposta (sem script/iframe/on*).
+    return sanitizePrototypeHtml(cleaned);
   } catch {
     return null;
   }

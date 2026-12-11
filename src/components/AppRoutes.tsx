@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import type { DiscoveryProject, MeetingSession, UserStory } from '../types/discovery';
 import { lastSnapshot } from '../services/backlogHistoryService';
 import { stageProgress } from '../services/nextStepService';
@@ -14,28 +14,63 @@ import type { createProjectActions, createProjectSelectionActions } from '../sta
 import type { createSessionActions } from '../state/sessionActions';
 import { Sidebar } from './Sidebar';
 import type { AppView } from './Sidebar';
-import { StakeholdersView } from './StakeholdersView';
-import { InterviewView } from './InterviewView';
-import { NotesView } from './NotesView';
+import { ProjectsHomeView } from './ProjectsHomeView';
+// Telas pesadas carregadas sob demanda (code-splitting, E13): a tela inicial
+// (ProjectsHomeView) continua eager para o primeiro paint ser imediato.
+const StakeholdersView = lazy(() =>
+  import('./StakeholdersView').then(m => ({ default: m.StakeholdersView }))
+);
+const InterviewView = lazy(() =>
+  import('./InterviewView').then(m => ({ default: m.InterviewView }))
+);
+const NotesView = lazy(() => import('./NotesView').then(m => ({ default: m.NotesView })));
+const AgendaView = lazy(() =>
+  import('./AgendaView').then(m => ({ default: m.AgendaView }))
+);
+const DiscoveryToDoneView = lazy(() =>
+  import('./DiscoveryToDoneView').then(m => ({ default: m.DiscoveryToDoneView }))
+);
+const ProjectDocumentationView = lazy(() =>
+  import('./ProjectDocumentationView').then(m => ({ default: m.ProjectDocumentationView }))
+);
+const AgileKnowledgeHubView = lazy(() =>
+  import('./AgileKnowledgeHubView').then(m => ({ default: m.AgileKnowledgeHubView }))
+);
+const SecondBrainDashboardView = lazy(() =>
+  import('./SecondBrainDashboardView').then(m => ({ default: m.SecondBrainDashboardView }))
+);
+const ProjectHubView = lazy(() =>
+  import('./ProjectHubView').then(m => ({ default: m.ProjectHubView }))
+);
+const AgentStudioView = lazy(() =>
+  import('./AgentStudioView').then(m => ({ default: m.AgentStudioView }))
+);
+const MeetingsView = lazy(() =>
+  import('./MeetingsView').then(m => ({ default: m.MeetingsView }))
+);
+const RefineView = lazy(() =>
+  import('./RefineView').then(m => ({ default: m.RefineView }))
+);
+const CopilotView = lazy(() =>
+  import('./CopilotView').then(m => ({ default: m.CopilotView }))
+);
+const LiveRoomView = lazy(() =>
+  import('./LiveRoomView').then(m => ({ default: m.LiveRoomView }))
+);
+const AutomationDiscoveryView = lazy(() =>
+  import('./AutomationDiscoveryView').then(m => ({ default: m.AutomationDiscoveryView }))
+);
+import type { RightTab } from './LiveRoomView';
 import { BacklogHealthPanel } from './BacklogHealthPanel';
 import { BacklogReviewPanel } from './BacklogReviewPanel';
 import { EvidencePanel } from './EvidencePanel';
 import { StorySliceDialog } from './StorySliceDialog';
 import { SessionSourcePicker } from './SessionSourcePicker';
-import { AgendaView } from './AgendaView';
-import { DiscoveryToDoneView } from './DiscoveryToDoneView';
-import { ProjectDocumentationView } from './ProjectDocumentationView';
-import { AgileKnowledgeHubView } from './AgileKnowledgeHubView';
-import { SecondBrainDashboardView } from './SecondBrainDashboardView';
-import { ProjectHubView } from './ProjectHubView';
-import { AgentStudioView } from './AgentStudioView';
-import { ProjectsHomeView } from './ProjectsHomeView';
-import { MeetingsView } from './MeetingsView';
-import { RefineView } from './RefineView';
-import { CopilotView } from './CopilotView';
-import { LiveRoomView } from './LiveRoomView';
-import type { RightTab } from './LiveRoomView';
-import { AutomationDiscoveryView } from './AutomationDiscoveryView';
+
+/** Fallback em pt-BR enquanto o chunk da tela carrega (code-splitting). */
+const ViewLoadingFallback: React.FC = () => (
+  <div className="p-6 text-center text-sm text-slate-400">Carregando tela…</div>
+);
 
 export interface AppRoutesProps {
   project: DiscoveryProject;
@@ -217,6 +252,7 @@ export const AppRoutes: React.FC<AppRoutesProps> = ({
         display: 'flex',
         flexDirection: 'column'
       }}>
+        <Suspense fallback={<ViewLoadingFallback />}>
         {/* VIEW: PÁGINA PRINCIPAL / HUB GERAL */}
         {activeView === 'projects' && (
           <ProjectsHomeView
@@ -509,6 +545,7 @@ export const AppRoutes: React.FC<AppRoutesProps> = ({
             onNavigateToDocumentation={() => onNavigate('documentation')}
           />
         )}
+        </Suspense>
       </main>
     </div>
   );

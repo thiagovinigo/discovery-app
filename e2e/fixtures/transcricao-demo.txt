@@ -1,0 +1,22 @@
+Entrevistador (PM): Camila, obrigado por topar a conversa. Me conta como é um dia típico seu no consultório.
+Camila: Olha, eu atendo umas 8 pacientes por dia, e o problema não é a consulta. É tudo o que vem depois.
+Entrevistador (PM): Depois da consulta, o que acontece?
+Camila: Eu monto o plano alimentar, mando no WhatsApp, e aí começa a saga. Metade das pacientes some por duas, três semanas.
+Entrevistador (PM): E quando elas somem, você percebe quando?
+Camila: Só quando eu vou olhar a planilha no fim do mês. Aí já é tarde, ela já desistiu e eu nem tentei trazer de volta.
+Entrevistador (PM): Me conta a última vez que isso aconteceu.
+Camila: Semana passada. A Ana começou super animada, e depois de dez dias sem responder, eu fui ver: ela tinha parado de registrar as refeições no terceiro dia. Eu só soube um mês depois.
+Entrevistador (PM): O que você faz hoje para acompanhar se a paciente está seguindo o plano?
+Camila: Eu tenho uma planilha, e mando mensagem manual no WhatsApp. Mas são 60 pacientes ativas, não dá para lembrar de todas.
+Entrevistador (PM): E o que acontece quando você manda a mensagem?
+Camila: Quando eu consigo mandar, metade responde. Mas eu perco umas duas horas por dia só com isso, e mesmo assim sempre escapa alguém.
+Entrevistador (PM): Se você pudesse saber de uma coisa só sobre cada paciente toda manhã, o que seria?
+Camila: Quem está sumindo. Quem parou de registrar, quem não responde há mais de uma semana. Isso eu preciso saber antes, não depois.
+Entrevistador (PM): E o que você faria com essa informação?
+Camila: Eu mandaria uma mensagem na hora, ou ligaria. O que eu não posso é descobrir um mês depois que ela desistiu.
+Entrevistador (PM): Além do acompanhamento, tem outra parte do trabalho que toma muito tempo?
+Camila: Montar o cardápio. Eu gasto quase uma hora por paciente copiando alimentos, calculando e formatando no Word. É sempre a mesma base, muda pouco.
+Entrevistador (PM): Você já tentou alguma ferramenta para isso?
+Camila: Já testei duas. Uma era complicada demais, a outra não deixava eu personalizar nada. Voltei para o Word e para a planilha.
+Entrevistador (PM): Para fechar: se amanhã existisse uma ferramenta perfeita para você, o que ela faria?
+Camila: Ela me diria toda manhã quem precisa de mim, e montaria o cardápio base sozinha para eu só ajustar. O resto eu faço.

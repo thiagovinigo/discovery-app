@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { AlertTriangle, Code2, Download, FileDown, GitCompare, Loader2, Monitor, RefreshCw, Send, Sparkles } from 'lucide-react';
 import { exportHtmlToPdf } from '../services/minutesService';
+import { sanitizePrototypeHtml } from '../services/htmlSanitizeService';
 import { buildOfflinePrototype, ensurePrototypeVersions } from '../services/prototypeService';
 import { diffPrototypeVersions } from '../services/prototypeDiffService';
 import type { ChatEditProposal } from '../services/prototypeChatService';
@@ -101,7 +102,9 @@ export const PrototypeView: React.FC<PrototypeViewProps> = ({
 
   const handleDownloadHtml = () => {
     if (!proto.html) return;
-    const blob = new Blob([proto.html], { type: 'text/html;charset=utf-8' });
+    // O arquivo baixado abre fora do sandbox: baixa a versão saneada (sem script/iframe/on*),
+    // para o HTML da IA ou importado não executar no navegador de quem abrir o arquivo.
+    const blob = new Blob([sanitizePrototypeHtml(proto.html)], { type: 'text/html;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
